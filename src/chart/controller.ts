@@ -150,6 +150,7 @@ export class ChartController {
   private colors: ChartColors
   private alertLines: IPriceLine[] = []
   private alertPrices: number[] = []
+  private hasVolume = false
   /** когда поток свечей или запрос в последний раз принёс данные */
   private lastDataAt = 0
   private lastWatchAt = 0
@@ -204,7 +205,17 @@ export class ChartController {
         horzLine: { color: c.cross, labelBackgroundColor: c.crossLabel, style: LineStyle.Dashed, width: 1 },
       },
       rightPriceScale: { borderColor: c.border },
-      timeScale: { borderColor: c.border, timeVisible: true, secondsVisible: false, rightOffset: 6, barSpacing: 8, minBarSpacing: 0.8 },
+      timeScale: {
+        borderColor: c.border,
+        timeVisible: true,
+        secondsVisible: false,
+        rightOffset: app.view.marginRight,
+        barSpacing: 8,
+        minBarSpacing: 0.8,
+        // правее последней свечи — пустые точки «будущего»; новая свеча встаёт на такую точку,
+        // и без этого флага график не сдвигался бы за ней: свечи уезжали бы за правый край
+        allowShiftVisibleRangeOnWhitespaceReplacement: true,
+      },
       localization: { locale: locale() },
       kineticScroll: { touch: true, mouse: false },
     })
@@ -260,11 +271,46 @@ export class ChartController {
     return JSON.stringify([r && [Math.round(r.from * 10), Math.round(r.to * 10)], p && [p.from, p.to]])
   }
 
-  private onPress = () => {
+  private onPress = (e: PointerEvent) => {
     this.viewAtPress = this.viewSignature()
+    this.freezePriceScale(e)
+  }
+
+  /**
+   * Перетаскивание мышью двигает график и по вертикали, как в TradingView. Библиотека двигает цену,
+   * только когда автомасштаб выключен, — поэтому при нажатии он выключается с тем же диапазоном,
+   * а при отпускании возвращается, если график по вертикали не сдвинули (клик, сдвиг по времени).
+   */
+  private frozenRange: { from: number; to: number } | null = null
+  private freezePriceScale(e: PointerEvent) {
+    this.frozenRange = null
+    if (e.pointerType !== 'mouse' || e.button !== 0) return
+    const r = this.host.getBoundingClientRect()
+    const x = e.clientX - r.left
+    const y = e.clientY - r.top
+    // только над основным графиком: шкалы и окна индикаторов ведут себя как раньше
+    if (x > this.chart.paneSize(0).width || y > this.chart.paneSize(0).height) return
+    const scale = this.chart.priceScale('right', 0)
+    const range = scale.getVisibleRange()
+    if (!scale.options().autoScale || !range || !(range.to > range.from)) return
+    this.frozenRange = { from: range.from, to: range.to }
+    scale.setAutoScale(false)
+    scale.setVisibleRange(this.frozenRange)
+  }
+  private unfreezePriceScale() {
+    const was = this.frozenRange
+    this.frozenRange = null
+    if (!was || this.disposed) return
+    const scale = this.chart.priceScale('right', 0)
+    if (scale.options().autoScale) return
+    const now = scale.getVisibleRange()
+    const h = was.to - was.from
+    // сдвиг меньше 1,5% высоты — это дрожание руки при прокрутке по времени, а не перенос по вертикали
+    if (!now || (Math.abs(now.from - was.from) < h * 0.015 && Math.abs(now.to - was.to) < h * 0.015)) scale.setAutoScale(true)
   }
 
   private onRelease = () => {
+    this.unfreezePriceScale()
     if (!this.viewAtPress) return
     const before = this.viewAtPress
     this.viewAtPress = ''
@@ -425,6 +471,8 @@ export class ChartController {
 
   async load() {
     const token = ++this.token
+    // как в TradingView: новая монета встаёт на то же место — тот же масштаб и отступ от правого края
+    const carryOffset = this.bars.length ? this.chart.timeScale().scrollPosition() : null
     this.stopLive()
     clearTimeout(this.retryTimer)
     this.retryTimer = 0
@@ -459,10 +507,10 @@ export class ChartController {
       this.setAll()
       this.loadOi()
       this.chart.priceScale('right').applyOptions({ autoScale: true })
-      this.chart.timeScale().scrollToPosition(6, false)
+      this.chart.timeScale().scrollToPosition(carryOffset ?? app.view.marginRight, false)
       this.ui.loading = false
-      // просьба показать дату важнее запомненного вида
-      const saved = getView(viewKey(symbolKey(symbol), this.tf.id))
+      // просьба показать дату важнее запомненного вида; свой вид у каждой монеты — по настройке
+      const saved = app.view.coinView ? getView(viewKey(symbolKey(symbol), this.tf.id)) : undefined
       if (!this.applyDateFocus() && saved) this.restoreView(saved)
       if (!this.live) return
       this.offLive = adapter.subscribeKline(
@@ -819,6 +867,7 @@ export class ChartController {
         colors: () => (isOhlc(this.pane.chartType) ? this.colors : { up: this.colors.line, down: this.colors.line }),
         // в процентной шкале метку подписывает библиотека — в процентах
         priceText: (p) => (this.pane.scale === 'percent' ? null : this.main.priceFormatter().format(p)),
+        alive: () => !this.disposed,
       }),
     )
     s.applyOptions({ lastValueVisible: this.pane.scale === 'percent' })
@@ -957,9 +1006,18 @@ export class ChartController {
     return this.host
   }
 
-  /** Картинка графика с подписью «монета · интервал · биржа» */
+  /** Картинка графика с подписью «монета · интервал · биржа», без линий алертов */
   capture(): HTMLCanvasElement | null {
-    const src = this.chart.takeScreenshot(true)
+    // линии алертов — личная пометка, на снимке они закрывают уровни: снимаем без них.
+    // takeScreenshot перерисовывает график сразу, а возвращённые линии появятся к следующему кадру — мигания нет
+    for (const l of this.alertLines) this.main.removePriceLine(l)
+    this.alertLines = []
+    let src: HTMLCanvasElement
+    try {
+      src = this.chart.takeScreenshot(true)
+    } finally {
+      this.setAlertLines(this.alertPrices)
+    }
     const out = document.createElement('canvas')
     out.width = src.width
     out.height = src.height
@@ -987,7 +1045,7 @@ export class ChartController {
     clearView(viewKey(symbolKey(this.pane.symbol), this.tf.id))
     this.chart.priceScale('right').applyOptions({ autoScale: true })
     this.chart.timeScale().applyOptions({ barSpacing: 8 })
-    this.chart.timeScale().scrollToPosition(6, false)
+    this.chart.timeScale().scrollToPosition(app.view.marginRight, false)
   }
 
   goRealtime() {
@@ -996,8 +1054,24 @@ export class ChartController {
   }
 
   /** Размер шрифта шкал поменяли в настройках */
+  /** Поменяли отступ справа: график, что следит за ценой, встаёт с новым отступом; отмотанный назад — не трогаем */
+  applyRightMargin() {
+    const ts = this.chart.timeScale()
+    const back = ts.scrollPosition() < -3
+    ts.applyOptions({ rightOffset: app.view.marginRight })
+    if (!back) ts.scrollToPosition(app.view.marginRight, false)
+  }
+
+  /** Поля сверху и снизу (как в TradingView); под объёмом снизу остаётся место для его столбиков */
+  private applyMargins() {
+    const top = app.view.marginTop / 100
+    const bottom = Math.max(app.view.marginBottom / 100, this.hasVolume ? 0.2 : 0)
+    this.chart.priceScale('right', 0).applyOptions({ scaleMargins: { top, bottom: Math.min(bottom, 0.9 - top) } })
+  }
+
   applyView() {
     this.chart.applyOptions({ layout: { fontSize: app.view.scaleFont } })
+    this.applyMargins()
     if (this.pane.chartType === 'bars') this.main.applyOptions({ thinBars: app.view.thinBars })
     this.main.applyOptions({ priceLineVisible: app.view.priceLine })
     this.draw.redraw()
@@ -1103,7 +1177,8 @@ export class ChartController {
       }
       this.inds.push({ inst, def, params: resolveParams(def, inst), colors, series, out: [], pane: paneIdx })
     }
-    this.chart.priceScale('right', 0).applyOptions({ scaleMargins: { top: 0.08, bottom: hasVolume ? 0.2 : 0.08 } })
+    this.hasVolume = hasVolume
+    this.applyMargins()
     const panes = this.chart.panes()
     panes.forEach((p, i) => p.setStretchFactor(i === 0 ? Math.max(3, 5 - panes.length * 0.5) : 1))
     this.ui.indPane = indPane

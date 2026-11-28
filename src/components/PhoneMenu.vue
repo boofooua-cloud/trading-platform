@@ -76,6 +76,7 @@ loadStars()
     <template #default="{ close }">
       <div class="pm">
         <button class="menu-item" :disabled="refreshing" @click="refreshAll(), close()"><Icon name="refresh" :size="16" />{{ t('Обновить данные') }}</button>
+        <a class="menu-item" href="./journal/" @click="close()"><Icon name="trendUp" :size="16" />{{ t('Журнал сделок') }}</a>
         <button class="menu-item" @click="(app.tutorialOpen = true), close()"><Icon name="learn" :size="16" />{{ t('Обучение: видео-обзор') }}</button>
         <button class="menu-item donate" @click="(app.donateOpen = true), close()"><Icon name="heart" :size="16" />{{ t('Поддержать проект') }}</button>
         <a class="menu-item gh" :href="REPO_URL" target="_blank" rel="noopener" @click="close()">
@@ -139,7 +140,7 @@ loadStars()
         <button class="menu-item" @click="(app.syncOpen = true), close()"><Icon name="cloud" :size="16" />{{ t('Синхронизация устройств…') }}</button>
         <button class="menu-item" @click="(app.transfer = { code: '' }), close()"><Icon name="share" :size="16" />{{ t('Перенос с другого устройства') }}</button>
         <button class="menu-item" @click="(app.colorsOpen = true), close()"><Icon name="pencil" :size="16" />{{ t('Свои цвета') }}</button>
-        <button class="menu-item" @click="(app.viewOpen = true), close()"><Icon name="text" :size="16" />{{ t('Шрифты, таймер, размер позиции') }}</button>
+        <button class="menu-item" @click="(app.viewOpen = true), close()"><Icon name="text" :size="16" />{{ t('Вид: шрифты, поля, размер позиции') }}</button>
 
         <div class="menu-title">{{ t('Тема') }}</div>
         <div class="icons">
