@@ -5,23 +5,30 @@ import { load, save } from '../../src/lib/storage'
 import { onWake } from '../../src/lib/wake'
 import SyncDialog from './components/SyncDialog.vue'
 import TradeDrawer from './components/TradeDrawer.vue'
-import { EXCHANGES } from './core/protocol'
 import { i18n, t } from './lib/i18n'
+import { boards, initBoards } from './store/boards'
 import { startBridgeConfig } from './store/bridgeConfig'
+import { initExtras } from './store/extras'
 import { init, pollNow, prefs, setDemo, refresh, state } from './store/journal'
 import { cloud, startSync } from './store/sync'
-import { PERIODS, tvxHome, ui, type Tab } from './store/view'
+import { tvxHome, ui, type Tab } from './store/view'
 import Accounts from './views/Accounts.vue'
-import CalendarView from './views/CalendarView.vue'
-import Overview from './views/Overview.vue'
+import Board from './views/Board.vue'
+import Journal from './views/Journal.vue'
+import Notes from './views/Notes.vue'
+import Risk from './views/Risk.vue'
 import Trades from './views/Trades.vue'
 
 const TABS: { id: Tab; label: () => string; icon: string }[] = [
-  { id: 'overview', label: () => t('Обзор'), icon: 'dashboard' },
+  { id: 'board', label: () => t('Сводка'), icon: 'dashboard' },
   { id: 'trades', label: () => t('Сделки'), icon: 'list' },
-  { id: 'calendar', label: () => t('Календарь'), icon: 'columns' },
+  { id: 'journal', label: () => t('Журнал'), icon: 'columns' },
+  { id: 'risk', label: () => t('Риск'), icon: 'gauge' },
+  { id: 'notes', label: () => t('Заметки'), icon: 'note' },
   { id: 'accounts', label: () => t('Счета'), icon: 'lock' },
 ]
+/** в нижней панели телефона — пять разделов; «Счета» там открываются значком в шапке */
+const PHONE_TABS = TABS.filter((x) => x.id !== 'accounts')
 
 // ---------- тема: по умолчанию как в tvx, переключается отдельно ----------
 
@@ -58,7 +65,7 @@ function fromHash() {
 watch(
   () => ui.tab,
   (tab) => {
-    const want = tab === 'overview' ? location.pathname : '#/' + tab
+    const want = tab === 'board' ? location.pathname : '#/' + tab
     if ((location.hash || location.pathname) !== want) history.replaceState(null, '', want)
     document.querySelector('.main')?.scrollTo({ top: 0 })
   },
@@ -73,7 +80,8 @@ const failed = computed(() => state.accounts.some((a) => state.jobs[a.id]?.error
 onMounted(async () => {
   fromHash()
   window.addEventListener('hashchange', fromHash)
-  await init()
+  // доски и настройки поднимаются до синхронизации: она сразу сверяет их с другими устройствами
+  await Promise.all([init(), initBoards(), initExtras()])
   startSync()
   startBridgeConfig()
   // историю догружает мост, по своему расписанию; журнал лишь чаще спрашивает его, когда на него смотрят
@@ -85,15 +93,9 @@ onMounted(async () => {
 })
 
 const empty = computed(() => state.ready && !state.accounts.length)
-const dataTab = computed(() => ui.tab !== 'accounts')
-
-function toggleAccount(id: string) {
-  const set = new Set(prefs.accounts)
-  if (set.has(id)) set.delete(id)
-  else set.add(id)
-  // все отмечены — то же, что ни одного: показываем всё
-  prefs.accounts = set.size === state.accounts.length ? [] : [...set]
-}
+/** разделы, которым нужны сделки: без счетов вместо них — приветствие */
+const dataTab = computed(() => ui.tab !== 'accounts' && ui.tab !== 'notes')
+const loaded = computed(() => state.ready && boards.loaded)
 </script>
 
 <template>
@@ -113,6 +115,9 @@ function toggleAccount(id: string) {
       <button v-if="canRefresh" class="btn" :disabled="busy" :title="t('Обновить с бирж')" :aria-label="t('Обновить с бирж')" @click="refresh()">
         <Icon name="refresh" :size="18" :class="{ spin: busy }" />
       </button>
+      <button class="btn only-phone" :class="{ on: ui.tab === 'accounts' }" :title="t('Счета')" :aria-label="t('Счета')" @click="ui.tab = 'accounts'">
+        <Icon name="lock" :size="18" /><i v-if="failed" class="dot-warn" />
+      </button>
       <button class="btn" :title="t('Синхронизация устройств')" :aria-label="t('Синхронизация устройств')" @click="ui.syncOpen = true">
         <Icon :name="cloud.code && cloud.online ? 'cloud' : 'cloudOff'" :size="18" :class="{ faint: !cloud.code }" />
       </button>
@@ -120,17 +125,6 @@ function toggleAccount(id: string) {
       <button class="btn lang" :aria-label="t('Язык')" @click="i18n.lang = i18n.lang === 'ru' ? 'en' : 'ru'">{{ i18n.lang === 'ru' ? 'EN' : 'RU' }}</button>
       <a class="btn to-tvx" :href="tvxHome()"><Icon name="chart" :size="18" /><span>{{ t('Графики') }}</span></a>
     </header>
-
-    <div v-if="dataTab && !empty" class="filters">
-      <div class="segs periods" role="group" :aria-label="t('Период')">
-        <button v-for="p in PERIODS" :key="p.id" class="sg" :class="{ on: prefs.period === p.id }" @click="prefs.period = p.id">{{ p.label() }}</button>
-      </div>
-      <div v-if="state.accounts.length > 1" class="acct-chips" role="group" :aria-label="t('Счета')">
-        <button v-for="a in state.accounts" :key="a.id" class="achip" :class="{ on: !prefs.accounts.length || prefs.accounts.includes(a.id) }" :aria-pressed="!prefs.accounts.length || prefs.accounts.includes(a.id)" @click="toggleAccount(a.id)">
-          <i class="ex" :class="a.exchange" :title="EXCHANGES.find((x) => x.id === a.exchange)?.name" />{{ a.label }}
-        </button>
-      </div>
-    </div>
 
     <div v-if="prefs.demo && dataTab" class="demo-bar">
       <Icon name="info" :size="16" />
@@ -141,7 +135,7 @@ function toggleAccount(id: string) {
 
     <main class="main scroll">
       <div class="wrap">
-        <div v-if="!state.ready" class="loading"><span class="spinner" /></div>
+        <div v-if="!loaded" class="loading"><span class="spinner" /></div>
         <section v-else-if="empty && dataTab" class="welcome card">
           <img src="/icon.svg" width="56" height="56" alt="" />
           <h1>{{ t('Журнал сделок без сервера и регистрации') }}</h1>
@@ -155,18 +149,19 @@ function toggleAccount(id: string) {
           <button class="linkish muted" @click="ui.syncOpen = true">{{ t('Уже пользуетесь на другом устройстве? Подключите синхронизацию') }}</button>
         </section>
         <template v-else>
-          <Overview v-if="ui.tab === 'overview'" />
+          <Board v-if="ui.tab === 'board'" />
           <Trades v-else-if="ui.tab === 'trades'" />
-          <CalendarView v-else-if="ui.tab === 'calendar'" />
+          <Journal v-else-if="ui.tab === 'journal'" />
+          <Risk v-else-if="ui.tab === 'risk'" />
+          <Notes v-else-if="ui.tab === 'notes'" />
           <Accounts v-else />
         </template>
       </div>
     </main>
 
     <nav class="bottom" :aria-label="t('Разделы')">
-      <button v-for="x in TABS" :key="x.id" class="btab" :class="{ on: ui.tab === x.id }" @click="ui.tab = x.id">
+      <button v-for="x in PHONE_TABS" :key="x.id" class="btab" :class="{ on: ui.tab === x.id }" @click="ui.tab = x.id">
         <Icon :name="x.icon" :size="22" /><span>{{ x.label() }}</span>
-        <i v-if="x.id === 'accounts' && failed" class="dot-warn" />
       </button>
     </nav>
 
@@ -241,8 +236,9 @@ function toggleAccount(id: string) {
   border-radius: 50%;
   background: var(--warn);
 }
-.grow {
-  flex: 1;
+.only-phone {
+  display: none;
+  position: relative;
 }
 .lang {
   font-size: 12px;
@@ -257,56 +253,6 @@ function toggleAccount(id: string) {
 }
 .faint {
   opacity: 0.5;
-}
-.filters {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.filters::-webkit-scrollbar {
-  display: none;
-}
-.periods {
-  flex: none;
-}
-.acct-chips {
-  display: flex;
-  gap: 6px;
-  flex: none;
-}
-.achip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: calc(var(--ctl) - 2px);
-  padding: 0 10px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  color: var(--muted);
-  white-space: nowrap;
-  opacity: 0.6;
-}
-.achip.on {
-  color: var(--text);
-  opacity: 1;
-  background: var(--panel);
-}
-.ex {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--muted);
-}
-.ex.binance {
-  background: #d9a514;
-}
-.ex.bybit {
-  background: #f08a3c;
 }
 .demo-bar {
   flex: none;
@@ -330,7 +276,7 @@ function toggleAccount(id: string) {
   min-height: 0;
 }
 .wrap {
-  max-width: 1240px;
+  max-width: 1320px;
   margin: 0 auto;
   padding: 12px;
 }
@@ -374,9 +320,6 @@ function toggleAccount(id: string) {
   height: 42px;
   padding: 0 16px;
 }
-.btn.bordered {
-  border: 1px solid var(--border);
-}
 .bottom {
   display: none;
 }
@@ -384,6 +327,9 @@ function toggleAccount(id: string) {
   .tabs,
   .to-tvx span {
     display: none;
+  }
+  .only-phone {
+    display: inline-flex;
   }
   .to-tvx {
     border: 0;
@@ -399,7 +345,7 @@ function toggleAccount(id: string) {
   .bottom {
     flex: none;
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     border-top: 1px solid var(--border);
     background: var(--panel);
     padding-bottom: env(safe-area-inset-bottom);

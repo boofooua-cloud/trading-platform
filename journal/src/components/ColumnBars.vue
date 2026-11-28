@@ -15,7 +15,18 @@ export interface Column {
   trades: number
   wins: number
 }
-const props = defineProps<{ items: Column[]; height?: number; label: string }>()
+const props = defineProps<{
+  items: Column[]
+  height?: number
+  label: string
+  /** как писать значение в подсказке и на оси; по умолчанию — доллары */
+  fmt?: (v: number) => string
+  axis?: (v: number) => string
+  /** один цвет для всех столбиков: показатель не «прибыль/убыток» (число сделок, оборот, доля) */
+  neutral?: boolean
+}>()
+const show = (v: number) => (props.fmt ? props.fmt(v) : fmtMoney(v))
+const tick = (v: number) => (props.axis ? props.axis(v) : fmtShort(v, false))
 const emit = defineEmits<{ pick: [key: string | number] }>()
 
 const box = ref<HTMLElement | null>(null)
@@ -27,6 +38,7 @@ const geo = computed(() => {
   let lo = 0
   let hi = 0
   for (const c of props.items) {
+    if (!isFinite(c.net)) continue
     if (c.net < lo) lo = c.net
     if (c.net > hi) hi = c.net
   }
@@ -40,8 +52,9 @@ const geo = computed(() => {
   const y = (v: number) => PAD.top + (1 - (v - lo) / (hi - lo)) * h
   const zero = y(0)
   const bars = props.items.map((c, i) => {
-    const top = Math.min(zero, y(c.net))
-    const height = Math.max(c.trades ? 1.5 : 0, Math.abs(y(c.net) - zero))
+    const v = isFinite(c.net) ? c.net : 0
+    const top = Math.min(zero, y(v))
+    const height = Math.max(c.trades ? 1.5 : 0, Math.abs(y(v) - zero))
     return { c, x: PAD.left + slot * i + (slot - bar) / 2, cx: PAD.left + slot * (i + 0.5), y: c.net >= 0 ? zero - height : top, h: height, slotX: PAD.left + slot * i }
   })
   // подписи не должны наезжать друг на друга: показываем каждую k-ю
@@ -71,17 +84,17 @@ function barPath(b: { x: number; y: number; h: number; c: Column }, w: number): 
         <line v-for="k in geo.ticks" :key="k.v" :x1="PAD.left" :x2="width - PAD.right" :y1="k.y" :y2="k.y" :class="{ zero: k.v === 0 }" />
       </g>
       <g class="axis">
-        <text v-for="k in geo.ticks" :key="k.v" :x="width - PAD.right + 6" :y="k.y + 4">{{ fmtShort(k.v, false) }}</text>
+        <text v-for="k in geo.ticks" :key="k.v" :x="width - PAD.right + 6" :y="k.y + 4">{{ tick(k.v) }}</text>
       </g>
       <g v-for="(b, i) in geo.bars" :key="b.c.key">
-        <path v-if="b.c.trades" :d="barPath(b, geo.bar)" class="bar" :class="[b.c.net >= 0 ? 'pos' : 'neg', { hot: hover === i }]" />
+        <path v-if="b.c.trades" :d="barPath(b, geo.bar)" class="bar" :class="[neutral ? 'neu' : b.c.net >= 0 ? 'pos' : 'neg', { hot: hover === i }]" />
         <text v-if="b.c.label && i % geo.every === 0" class="lbl" :x="Math.max(b.cx, 16)" :y="H - 5" text-anchor="middle">{{ b.c.label }}</text>
         <!-- область наведения шире самого столбика -->
         <rect class="hit" :x="b.slotX" :y="0" :width="geo.slot" :height="H" @pointerenter="hover = i" @pointermove="hover = i" @click="b.c.trades && emit('pick', b.c.key)" />
       </g>
     </svg>
     <div v-if="tip && tip.c.trades" class="tip" :class="{ flip: tip.flip }" :style="{ left: tip.cx + 'px', top: '4px' }">
-      <b>{{ fmtMoney(tip.c.net) }}</b>
+      <b>{{ show(tip.c.net) }}</b>
       <span>{{ tip.c.title }}</span>
       <span class="muted">{{ plural(tip.c.trades, ['сделка', 'сделки', 'сделок'], ['trade', 'trades']) }} · {{ t('прибыльных {p}', { p: fmtPct(tip.c.wins / tip.c.trades, 0) }) }}</span>
     </div>
@@ -115,6 +128,9 @@ function barPath(b: { x: number; y: number; h: number; c: Column }, w: number): 
 }
 .cols .bar.neg {
   fill: var(--down);
+}
+.cols .bar.neu {
+  fill: var(--accent);
 }
 .cols .bar.hot {
   filter: brightness(1.2);

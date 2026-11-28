@@ -5,6 +5,7 @@ import { DEMO_ACCOUNTS, demoData, isDemo } from '../core/demo'
 import { sortTrades, weekOf } from '../core/pack'
 import { buildTrades } from '../core/positions'
 import type { AccountData, AccountStatus, BridgeErrorCode } from '../core/protocol'
+import type { Marks, Period } from '../core/filters'
 import type { Account, Note, Snapshot, Trade } from '../core/types'
 import { kvDel, kvGet, kvSet } from './db'
 
@@ -29,7 +30,6 @@ export interface Job {
   message?: string
 }
 
-export type Period = 'today' | '7d' | '30d' | '90d' | 'ytd' | 'all'
 
 export const state = reactive({
   ready: false,
@@ -51,7 +51,8 @@ export const snapshots = shallowReactive<Record<string, Snapshot>>({})
 export const notes = reactive<Record<string, Note & { o: number }>>({})
 
 export const prefs = reactive({
-  period: '30d' as Period,
+  /** период и счета для списка сделок и журнала (у досок они свои) */
+  range: { id: '30d' } as Period,
   /** пусто — все счета */
   accounts: [] as string[],
   /** на сколько дней назад грузить историю при первом подключении счёта */
@@ -262,24 +263,49 @@ export function setDemo(on: boolean) {
 
 // ---------- пометки ----------
 
+const uniq = (list: unknown, max: number, len = 32): string[] =>
+  Array.isArray(list) ? [...new Set(list.filter((x): x is string => typeof x === 'string').map((x) => x.trim().slice(0, len)).filter(Boolean))].slice(0, max) : []
+
+/** Пометка в одном виде: без пустых полей, с ограничением длины — и своя, и присланная */
+function cleanNote(raw: Partial<Note> & { o?: number }, open: number): (Note & { o: number }) | null {
+  const n: Note & { o: number } = { tags: uniq(raw.tags, 12), text: String(raw.text ?? '').slice(0, 4000), o: open }
+  const exits = uniq(raw.exits, 12)
+  if (exits.length) n.exits = exits
+  const cat = String(raw.cat ?? '').trim().slice(0, 32)
+  if (cat) n.cat = cat
+  const out = String(raw.out ?? '').slice(0, 4000)
+  if (out.trim()) n.out = out
+  return n.tags.length || n.text.trim() || n.exits || n.cat || n.out ? n : null
+}
+
 export function setNote(trade: Trade, patch: Partial<Note>) {
-  const cur = notes[trade.id] ?? { tags: [], text: '', o: trade.open }
-  const next = { ...cur, ...patch, o: trade.open }
-  next.tags = [...new Set(next.tags.map((x) => x.trim()).filter(Boolean))].slice(0, 12)
-  if (!next.tags.length && !next.text.trim()) delete notes[trade.id]
-  else notes[trade.id] = next
+  const next = cleanNote({ ...(notes[trade.id] ?? {}), ...patch }, trade.open)
+  if (next) notes[trade.id] = next
+  else delete notes[trade.id]
   persistNotes()
   if (!isDemo(trade.acct)) state.rev++
 }
 
 export const tagsOf = (id: string) => notes[id]?.tags
 
-/** Все метки, которые уже использовались, — по убыванию частоты */
-export const allTags = computed(() => {
-  const count = new Map<string, number>()
-  for (const n of Object.values(notes)) for (const tag of n.tags) count.set(tag, (count.get(tag) ?? 0) + 1)
-  return [...count].sort((a, b) => b[1] - a[1]).map(([tag]) => tag)
-})
+/** Пометки сделок в том виде, в каком их читают отбор и разрезы */
+export const marks: Marks = {
+  tags: (id) => notes[id]?.tags,
+  exits: (id) => notes[id]?.exits,
+  cat: (id) => notes[id]?.cat,
+}
+
+const ranked = (pick: (n: Note) => string[] | undefined) =>
+  computed(() => {
+    const count = new Map<string, number>()
+    for (const n of Object.values(notes)) for (const x of pick(n) ?? []) count.set(x, (count.get(x) ?? 0) + 1)
+    return [...count].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([x]) => x)
+  })
+
+/** Причины входа, причины выхода и категории, которые уже использовались, — по убыванию частоты */
+export const allTags = ranked((n) => n.tags)
+export const allExits = ranked((n) => n.exits)
+export const allCats = ranked((n) => (n.cat ? [n.cat] : undefined))
 
 // ---------- приём из синхронизации ----------
 
@@ -323,8 +349,8 @@ export function importNotes(acct: string, quarter: number, map: Record<string, N
   for (const id of Object.keys(notes)) if (id.startsWith(prefix) && quarterOf(notes[id].o) === quarter && !(id in map)) delete notes[id]
   for (const [id, n] of Object.entries(map)) {
     if (!id.startsWith(prefix) || !n || !Array.isArray(n.tags)) continue
-    const o = Number((n as Note & { o?: number }).o) || 0
-    notes[id] = { tags: n.tags.filter((x) => typeof x === 'string').slice(0, 12), text: String(n.text ?? '').slice(0, 4000), o }
+    const clean = cleanNote(n, Number((n as Note & { o?: number }).o) || 0)
+    if (clean) notes[id] = clean
   }
   persistNotes()
 }
