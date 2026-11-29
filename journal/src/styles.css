@@ -1,0 +1,226 @@
+/* Общие стили журнала: карточки, чипы, переключатели. Основа (цвета, кнопки, поля) — из tvx (src/styles/base.css). */
+.card {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel);
+  padding: 14px;
+  min-width: 0;
+}
+.card h3 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.cap {
+  color: var(--muted);
+  font-size: 12px;
+}
+.grow {
+  flex: 1;
+}
+.none {
+  margin: 0;
+  padding: 18px 0;
+  text-align: center;
+}
+.lead {
+  margin: 0;
+  line-height: 1.45;
+}
+.linkish:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+.btn.bordered {
+  border: 1px solid var(--border);
+  padding: 0 12px;
+}
+.btn.danger {
+  background: var(--down);
+  color: #fff;
+  padding: 0 10px;
+}
+a.btn {
+  text-decoration: none;
+}
+.err {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--down) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--down) 45%, transparent);
+}
+.pill {
+  font-size: 11px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 4px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.pill.long {
+  color: var(--up);
+  background: color-mix(in srgb, var(--up) 15%, transparent);
+}
+.pill.short {
+  color: var(--down);
+  background: color-mix(in srgb, var(--down) 15%, transparent);
+}
+.segs {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--panel);
+}
+.sg {
+  height: calc(var(--ctl) - 2px);
+  padding: 0 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.sg:hover {
+  color: var(--text);
+}
+.sg.on {
+  color: var(--sel);
+  background: var(--sel-bg);
+}
+.tagchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.tagchip:hover {
+  color: var(--text);
+  border-color: var(--muted);
+}
+.tagchip.on {
+  color: var(--text);
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+.acct-chips {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+.achip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: calc(var(--ctl) - 2px);
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  white-space: nowrap;
+  opacity: 0.6;
+}
+.achip.on {
+  color: var(--text);
+  opacity: 1;
+  background: var(--panel);
+}
+.ex {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.ex.binance {
+  background: #d9a514;
+}
+.ex.bybit {
+  background: #f08a3c;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 11px 13px;
+}
+.tile-num {
+  font-size: 21px;
+  font-weight: 640;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.tile-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+textarea.field {
+  height: auto;
+  padding: 8px 10px;
+  line-height: 1.45;
+  font: inherit;
+  resize: vertical;
+  user-select: text;
+  -webkit-user-select: text;
+}
+select.field {
+  width: auto;
+}
+.hero-num {
+  font-size: 30px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.hero-num small {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted);
+  letter-spacing: 0;
+}
+/* всплывающая подсказка графиков */
+.tip {
+  position: absolute;
+  z-index: 5;
+  transform: translateX(10px);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  box-shadow: var(--shadow);
+  white-space: nowrap;
+  pointer-events: none;
+  font-size: 12px;
+}
+.tip.flip {
+  transform: translateX(calc(-100% - 10px));
+}
+.tip b {
+  font-size: 14px;
+}
+/* сравнение с прошлым периодом: лучше — зелёным, хуже — красным */
+.wn-delta.up,
+.tile-sub.up {
+  color: var(--up);
+}
+.wn-delta.down,
+.tile-sub.down {
+  color: var(--down);
+}

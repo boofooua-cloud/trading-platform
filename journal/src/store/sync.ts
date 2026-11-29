@@ -6,6 +6,7 @@ import { isDemo } from '../core/demo'
 import { accountDoc, packTrade, sortTrades, unpackTrade, weekOf } from '../core/pack'
 import type { Note, Trade } from '../core/types'
 import { importAccount, importNotes, importSnapshot, importWeek, notes, quarterOf, snapshots, state, trades } from './journal'
+import { USER_DOCS } from './userdocs'
 
 /**
  * Синхронизация журнала между устройствами — тем же способом, что в tvx: документы шифруются на
@@ -15,7 +16,8 @@ import { importAccount, importNotes, importSnapshot, importWeek, notes, quarterO
  * к tvx, получает и журнал. Ключи журнала выводятся из кода отдельно: tvx и журнал не видят
  * и не скачивают документы друг друга.
  *
- * Документы: счёт (a:), сделки счёта за неделю (t:), состояние счёта (s:), пометки за квартал (n:).
+ * Документы: счёт (a:), сделки счёта за неделю (t:), состояние счёта (s:), пометки за квартал (n:),
+ * настройки пользователя — доски, правила риска, заметки (u:).
  * Ключей бирж среди них нет и быть не может — они не покидают расширение-мост.
  */
 export const DEFAULT_RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://nostr.mom']
@@ -59,6 +61,7 @@ function docIds(): string[] {
     const acct = id.slice(0, id.indexOf(':'))
     if (!isDemo(acct)) ids.add(`n:${acct}:${quarterOf(n.o)}`)
   }
+  for (const [name, doc] of Object.entries(USER_DOCS)) if (doc.get() !== undefined) ids.add('u:' + name)
   for (const id of Object.keys(meta)) ids.add(id)
   return [...ids]
 }
@@ -71,6 +74,7 @@ function getDoc(id: string): unknown {
     const a = state.accounts.find((x) => x.id === acct && !x.demo)
     return a ? accountDoc(a) : undefined
   }
+  if (kind === 'u') return USER_DOCS[acct]?.get()
   if (state.removed.includes(acct) || !state.accounts.some((a) => a.id === acct)) return undefined
   if (kind === 's') return snapshots[acct]
   if (kind === 't') {
@@ -81,7 +85,7 @@ function getDoc(id: string): unknown {
   if (kind === 'n') {
     const q = Number(part)
     const out: Record<string, Note & { o: number }> = {}
-    for (const [tid, n] of Object.entries(notes)) if (tid.startsWith(acct + ':') && quarterOf(n.o) === q) out[tid] = { tags: n.tags, text: n.text, o: n.o }
+    for (const [tid, n] of Object.entries(notes)) if (tid.startsWith(acct + ':') && quarterOf(n.o) === q) out[tid] = { ...n, tags: [...n.tags] }
     return Object.keys(out).length || meta[id] ? out : undefined
   }
   return undefined
@@ -90,7 +94,8 @@ function getDoc(id: string): unknown {
 function setDoc(id: string, v: unknown) {
   const [kind, acct, part] = id.split(':')
   if (!acct) return
-  if (kind === 'a') importAccount(acct, v)
+  if (kind === 'u') USER_DOCS[acct]?.set(v)
+  else if (kind === 'a') importAccount(acct, v)
   else if (kind === 's') importSnapshot(acct, v)
   else if (kind === 't' && Array.isArray(v)) importWeek(acct, Number(part), v.map((x) => unpackTrade(acct, x)).filter((t): t is Trade => !!t))
   else if (kind === 'n' && v && typeof v === 'object') importNotes(acct, Number(part), v as Record<string, Note>)
@@ -229,7 +234,7 @@ async function receive(ev: NostrEvent) {
   const tag = N.docOf(ev)
   if (!tag?.startsWith(TAG)) return
   const id = tag.slice(TAG.length)
-  if (!/^[astn]:[A-Za-z0-9-]{1,40}(:-?\d{1,6})?$/.test(id)) return
+  if (!/^[astnu]:[A-Za-z0-9-]{1,40}(:-?\d{1,6})?$/.test(id)) return
   lastCreated.set(id, Math.max(lastCreated.get(id) ?? 0, ev.created_at))
   let env: Envelope
   try {

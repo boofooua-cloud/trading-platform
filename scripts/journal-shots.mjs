@@ -1,4 +1,4 @@
-// Снимки журнала для README: тёмная тема на компьютере, на двух языках (демо-данные).
+// Снимки журнала для README: доска и её режим настройки, тёмная тема, на двух языках (демо-данные).
 // Запуск: npm run build && node scripts/journal-shots.mjs  (нужен Playwright с Chromium)
 import { createServer } from 'node:http'
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -21,22 +21,28 @@ const server = createServer((req, res) => {
 await new Promise((r) => server.listen(8091, '127.0.0.1', r))
 
 const browser = await chromium.launch()
-for (const [lang, out, demo, period] of [
-  ['en', 'docs/screenshots/journal.png', 'Try it with demo data', 3],
-  ['ru', 'docs/screenshots/ru/journal.png', 'Посмотреть на демо-данных', 3],
+for (const [lang, out, demo, period, customize, done] of [
+  ['en', 'docs/screenshots/journal.png', 'Try it with demo data', '90 days', 'Customize', 'Done'],
+  ['ru', 'docs/screenshots/ru/journal.png', 'Посмотреть на демо-данных', '90 дней', 'Настроить', 'Готово'],
 ]) {
-  const ctx = await browser.newContext({ viewport: { width: 1200, height: 1040 }, deviceScaleFactor: 2, colorScheme: 'dark', locale: lang === 'ru' ? 'ru-RU' : 'en-US', timezoneId: 'UTC' })
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 1010 }, deviceScaleFactor: 2, colorScheme: 'dark', locale: lang === 'ru' ? 'ru-RU' : 'en-US', timezoneId: 'UTC' })
   await ctx.addInitScript((l) => localStorage.setItem('tvx:lang', l), lang)
   const page = await ctx.newPage()
   await page.goto('http://127.0.0.1:8091/journal/')
   await page.click(`text=${demo}`)
-  await page.waitForSelector('.hero-num')
-  await page.click(`.periods .sg:nth-child(${period + 1})`) // 90 дней
+  await page.waitForSelector('.bd-grid .wc')
+  await page.click('.bd-bar .pp-btn')
+  await page.click(`.pop-panel .menu-item:has-text("${period}")`)
   await page.addStyleTag({ content: '.demo-bar{display:none!important}' })
-  await page.waitForTimeout(400)
+  await page.waitForTimeout(500)
   await page.screenshot({ path: join(root, out) })
+  // второй снимок — доска в режиме настройки
+  await page.click(`.bd-bar >> text=${customize}`)
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: join(root, out.replace('journal.png', 'journal-edit.png')), clip: { x: 0, y: 0, width: 1280, height: 640 } })
+  await page.click(`.bd-bar >> text=${done}`)
   await ctx.close()
-  console.log('снимок:', out)
+  console.log('снимки:', out)
 }
 await browser.close()
 server.close()
