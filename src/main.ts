@@ -2,8 +2,10 @@ import { createApp } from 'vue'
 import App from './App.vue'
 import './styles/base.css'
 import './stores/alerts'
+import { watchViewport } from './lib/viewport'
 
 createApp(App).mount('#app')
+watchViewport()
 
 // Service worker: кэш оболочки приложения (быстрый повторный запуск, установка на телефон)
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {

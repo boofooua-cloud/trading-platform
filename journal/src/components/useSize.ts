@@ -27,3 +27,23 @@ export function niceTicks(min: number, max: number, target = 4): number[] {
   for (let v = Math.ceil(min / step) * step; v <= max + step * 1e-9; v += step) out.push(Math.abs(v) < step * 1e-9 ? 0 : +v.toPrecision(12))
   return out
 }
+
+/** Ширина и высота элемента; обновляются при изменении размеров */
+export function useBox(el: Ref<HTMLElement | null>, initial = { w: 400, h: 200 }) {
+  const box = ref({ ...initial })
+  let ro: ResizeObserver | null = null
+  onMounted(() => {
+    if (!el.value) return
+    const set = (w: number, h: number) => {
+      if (w > 0 && h > 0 && (Math.abs(w - box.value.w) > 0.5 || Math.abs(h - box.value.h) > 0.5)) box.value = { w, h }
+    }
+    set(el.value.clientWidth, el.value.clientHeight)
+    ro = new ResizeObserver((entries) => {
+      const r = entries[0]?.contentRect
+      if (r) set(r.width, r.height)
+    })
+    ro.observe(el.value)
+  })
+  onBeforeUnmount(() => ro?.disconnect())
+  return box
+}

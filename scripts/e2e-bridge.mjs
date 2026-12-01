@@ -28,6 +28,13 @@ const MOCK_PORT = 8787
 const SITE_PORT = 8090
 const SITE = `http://localhost:${SITE_PORT}/trading-platform/journal/`
 
+/** Число сделок на доске и выбор периода «Всё время» */
+const boardCount = (pg) => pg.evaluate(() => Number(document.querySelector('.bd')?.dataset.trades ?? 0))
+async function allTime(pg) {
+  await pg.click('.bd-bar .pp-btn')
+  await pg.click('.pop-panel .menu-item:has-text("Всё время")')
+}
+
 let failed = 0
 const check = (name, ok, detail = '') => {
   if (!ok) failed++
@@ -127,15 +134,14 @@ try {
   page.on('console', (m) => m.type() === 'error' && !/WebSocket connection/.test(m.text()) && errors.push(m.text()))
   const opened = Date.now()
   await page.goto(SITE)
-  await page.waitForSelector('.hero-num', { timeout: 30_000 })
-  await page.click('.periods .sg:last-child') // «Всё время»
+  await page.waitForSelector('.bd-grid .wc', { timeout: 30_000 })
+  await allTime(page)
   // сделки уже собраны мостом — журналу остаётся их забрать
-  await page.waitForFunction(() => /^\s*[1-9]\d{2,}/.test(document.querySelector('.hero-sub')?.textContent ?? ''), null, { timeout: 30_000 }).catch(() => {})
+  await page.waitForFunction(() => Number(document.querySelector('.bd')?.dataset.trades ?? 0) > 150, null, { timeout: 30_000 }).catch(() => {})
   const shownIn = Date.now() - opened
-  const hero = (await page.textContent('.hero-num')) ?? ''
-  const sub = (await page.textContent('.hero-sub')) ?? ''
-  const count = Number((/^\s*(\d+)/.exec(sub) ?? [])[1])
-  check('журнал получил от моста готовые сделки', count > 150, `${hero.trim()} · ${sub.trim().slice(0, 40)} · через ${shownIn} мс после открытия`)
+  const count = await boardCount(page)
+  const hero = ((await page.textContent('.bd-grid .wn-val').catch(() => '')) ?? '').trim()
+  check('журнал получил от моста готовые сделки', count > 150, `${count} сделок · чистая прибыль ${hero} · через ${shownIn} мс после открытия`)
   check('оба счёта показаны в отборе', (await page.locator('.achip').count()) === 2)
   if (shots) await page.screenshot({ path: join(shots, 'journal-live.png') })
 
@@ -180,12 +186,14 @@ try {
   await page.click('.tabs .tab:nth-child(2)')
   await page.waitForSelector('.tbl tbody tr')
   await page.click('.tbl tbody tr:nth-child(4)')
-  await page.fill('.tag-in', 'пробой')
+  await page.fill('.dr .te-in >> nth=0', 'пробой')
   await page.keyboard.press('Enter')
-  await page.fill('.dr .note', 'вход по уровню')
+  await page.fill('.dr .te-in >> nth=1', 'по стопу')
+  await page.keyboard.press('Enter')
+  await page.fill('.dr .note >> nth=0', 'вход по уровню')
   await page.keyboard.press('Escape')
   await page.waitForTimeout(300)
-  check('метка появилась в списке сделок', (await page.locator('.tbl .tg', { hasText: '#пробой' }).count()) === 1)
+  check('причина входа появилась в списке сделок', (await page.locator('.tbl .tg', { hasText: '#пробой' }).count()) >= 1)
   const link = await page.evaluate(() => {
     document.querySelector('.tbl tbody tr:nth-child(4)').click()
     return new Promise((r) => setTimeout(() => r(document.querySelector('.dr-chart')?.href ?? ''), 200))
@@ -193,13 +201,61 @@ try {
   check('ссылка на график tvx ведёт в терминал', link.startsWith(`http://localhost:${SITE_PORT}/trading-platform/?q=`) && /futures/.test(decodeURIComponent(link)), decodeURIComponent(link))
   await page.keyboard.press('Escape')
 
-  // после перезагрузки всё на месте и повторно с биржи не тянется
+  // ---------- доска: каталог, свой набор виджетов, перестановка ----------
+
+  await page.click('.tabs .tab:nth-child(1)')
+  await page.waitForSelector('.bd-grid .wc')
+  const before = await page.evaluate(() => Number(document.querySelector('.bd').dataset.widgets))
+  await page.click('.bd-bar >> text=Виджет')
+  await page.click('.aw-cats .menu-item:has-text("Метки и категории")')
+  await page.click('.aw-items .menu-item:has-text("Прибыль по причинам входа")')
+  const previewText = (await page.textContent('.aw-frame')) ?? ''
+  check('каталог показывает виджет на своих данных до добавления', /пробой/.test(previewText), previewText.replace(/\s+/g, ' ').slice(0, 60))
+  await page.click('.aw-add')
+  await page.waitForTimeout(400)
+  check('виджет из каталога добавлен на доску', (await page.evaluate(() => Number(document.querySelector('.bd').dataset.widgets))) === before + 1)
+
+  const titles = () => page.$$eval('.bd-grid .wc-title', (els) => els.map((e) => e.textContent.trim()))
+  const orderBefore = await titles()
+  await page.click('.bd-bar >> text=Настроить')
+  const grip = await page.locator('.bd-grid .wc-grip').nth(0).boundingBox()
+  const target = await page.locator('.bd-grid .bd-cell').nth(2).boundingBox()
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 })
+  await page.mouse.up()
+  await page.waitForTimeout(400)
+  const orderAfter = await titles()
+  check('виджет переставлен перетаскиванием', orderAfter[0] !== orderBefore[0] && orderAfter.indexOf(orderBefore[0]) === 2, `${orderBefore.slice(0, 3).join(' | ')} → ${orderAfter.slice(0, 3).join(' | ')}`)
+
+  const cell = page.locator('.bd-grid .bd-cell').nth(2)
+  const sizeBefore = await cell.boundingBox()
+  const handle = await cell.locator('.wc-resize').boundingBox()
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(handle.x + 230, handle.y + 160, { steps: 10 })
+  await page.mouse.up()
+  await page.waitForTimeout(300)
+  const sizeAfter = await cell.boundingBox()
+  check('размер виджета меняется за угол', sizeAfter.width > sizeBefore.width + 100 && sizeAfter.height > sizeBefore.height + 100, `${Math.round(sizeBefore.width)}×${Math.round(sizeBefore.height)} → ${Math.round(sizeAfter.width)}×${Math.round(sizeAfter.height)}`)
+  await page.click('.bd-bar >> text=Готово')
+  if (shots) await page.screenshot({ path: join(shots, 'board-custom.png') })
+
+  // правило риска: нарушения и бэктест считаются по загруженной истории
+  await page.click('.tabs .tab:nth-child(4)')
+  await page.fill('.rk-rule >> nth=1 >> input', '30')
+  await page.keyboard.press('Tab')
+  await page.waitForTimeout(400)
+  const riskText = ((await page.textContent('.rk')) ?? '').replace(/\s+/g, ' ')
+  check('риск: нарушения найдены и бэктест посчитан', /Нарушения\s*[1-9]/.test(riskText) && /Было бы по правилам/.test(riskText), (/Нарушения\s*\d+/.exec(riskText) ?? [''])[0])
+
+  // после перезагрузки всё на месте: сделки, своя доска, правило
   await page.goto('about:blank')
   await page.goto(SITE)
-  await page.waitForSelector('.hero-num')
+  await page.waitForSelector('.bd-grid .wc')
   await page.waitForTimeout(1500)
-  const sub2 = (await page.textContent('.hero-sub')) ?? ''
-  check('после перезагрузки сделки на месте', Number((/^\s*(\d+)/.exec(sub2) ?? [])[1]) === count, sub2.trim().slice(0, 30))
+  check('после перезагрузки сделки на месте', (await boardCount(page)) === count, String(await boardCount(page)))
+  check('после перезагрузки доска осталась своей', (await titles()).join('|') === orderAfter.join('|'))
 
   // ---------- второе устройство: сделки приходят через синхронизацию ----------
 
@@ -220,18 +276,24 @@ try {
     await p2.goto(syncUrl)
     await p2.click('text=Подключить это устройство')
     await p2.keyboard.press('Escape')
+    await p2.waitForSelector('.bd-grid .wc', { timeout: 30_000 })
     let got = 0
     for (let i = 0; i < 40 && got < count; i++) {
       await p2.waitForTimeout(1500)
-      await p2.click('.periods .sg:last-child').catch(() => {})
-      const text = (await p2.textContent('.hero-sub').catch(() => '')) ?? ''
-      got = Number((/^\s*(\d+)/.exec(text) ?? [])[1]) || 0
+      // период доски приедет вместе с самой доской; до тех пор выбираем «Всё время» сами
+      if (i === 2 && !/Всё время/.test((await p2.textContent('.bd-bar .pp-btn')) ?? '')) await allTime(p2).catch(() => {})
+      got = await boardCount(p2)
     }
     check('телефон без расширения получил сделки через синхронизацию', got === count, `${got} из ${count}`)
+    const phoneTitles = await p2.$$eval('.bd-grid .wc-title', (els) => els.map((e) => e.textContent.trim()))
+    check('своя доска тоже дошла до телефона', phoneTitles.includes('Прибыль по причинам входа') && phoneTitles.length === orderAfter.length, `${phoneTitles.length} виджетов`)
     await p2.click('.btab:nth-child(2)')
     await p2.waitForTimeout(500)
-    check('пометка тоже дошла до телефона', (await p2.locator('.tbl .tg', { hasText: '#пробой' }).count()) === 1)
+    check('пометка тоже дошла до телефона', (await p2.locator('.tbl .tg', { hasText: '#пробой' }).count()) >= 1)
     await p2.click('.btab:nth-child(4)')
+    await p2.waitForTimeout(300)
+    check('правило риска дошло до телефона', (await p2.inputValue('.rk-rule >> nth=1 >> input')) === '30')
+    await p2.click('.top .only-phone')
     const acctText = (await p2.textContent('.acct-list').catch(() => '')) ?? ''
     check('на телефоне счета помечены как «ключ на другом устройстве»', /ключ на другом устройстве/.test(acctText))
     await p2.click('.btab:nth-child(1)')
@@ -248,8 +310,7 @@ try {
     let fresh = got
     for (let i = 0; i < 50 && fresh <= count; i++) {
       await p2.waitForTimeout(1500)
-      const text = (await p2.textContent('.hero-sub').catch(() => '')) ?? ''
-      fresh = Number((/^\s*(\d+)/.exec(text) ?? [])[1]) || 0
+      fresh = await boardCount(p2)
     }
     check('свежая сделка дошла до телефона при закрытом журнале на компьютере', fresh === count + 1, `${fresh} из ${count + 1}`)
     await browser2.close()

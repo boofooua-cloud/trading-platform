@@ -5,47 +5,43 @@ import { EXCHANGES } from '../core/protocol'
 import { netOf } from '../core/types'
 import { fmtDateTime, fmtMoney, fmtPrice, fmtQty, fmtSpan } from '../lib/format'
 import { t } from '../lib/i18n'
-import { allTags, notes, setNote } from '../store/journal'
-import { accountOf, allTrades, tvxLink, ui } from '../store/view'
+import { allCats, allExits, allTags, notes, setNote } from '../store/journal'
+import { accountOf, pickAccounts, tradesOf, tvxLink, ui } from '../store/view'
+import TagEditor from './TagEditor.vue'
 
 /** Боковая карточка сделки: цифры, метки, заметка, переход на график tvx */
-const trade = computed(() => allTrades.value.find((x) => x.id === ui.open) ?? null)
+// сделку могли открыть с любой доски — ищем среди всех счетов
+const trade = computed(() => (ui.open ? (tradesOf(pickAccounts([])).find((x) => x.id === ui.open) ?? null) : null))
 const account = computed(() => (trade.value ? accountOf(trade.value.acct) : undefined))
 const note = computed(() => (trade.value ? notes[trade.value.id] : undefined))
 const tone = (v: number) => (v > 0 ? 'up' : v < 0 ? 'down' : '')
 
 const text = ref('')
-const tagInput = ref('')
+const out = ref('')
 watch(
   trade,
   (x) => {
     text.value = x ? (notes[x.id]?.text ?? '') : ''
-    tagInput.value = ''
+    out.value = x ? (notes[x.id]?.out ?? '') : ''
   },
   { immediate: true },
 )
 
 let timer = 0
+/** Текст сохраняется с небольшой задержкой, пока его набирают */
 function saveText() {
   clearTimeout(timer)
   const x = trade.value
   if (!x) return
-  timer = window.setTimeout(() => setNote(x, { text: text.value }), 400)
+  timer = window.setTimeout(() => setNote(x, { text: text.value, out: out.value }), 400)
 }
 function flushText() {
   clearTimeout(timer)
-  if (trade.value && (note.value?.text ?? '') !== text.value) setNote(trade.value, { text: text.value })
+  if (trade.value && ((note.value?.text ?? '') !== text.value || (note.value?.out ?? '') !== out.value)) setNote(trade.value, { text: text.value, out: out.value })
 }
-function addTag(raw = tagInput.value) {
-  const tag = raw.replace(/^#/, '').trim().slice(0, 24)
-  if (!tag || !trade.value) return
-  setNote(trade.value, { tags: [...(note.value?.tags ?? []), tag] })
-  tagInput.value = ''
-}
-function removeTag(tag: string) {
-  if (trade.value) setNote(trade.value, { tags: (note.value?.tags ?? []).filter((x) => x !== tag) })
-}
-const suggestions = computed(() => allTags.value.filter((x) => !note.value?.tags.includes(x)).slice(0, 8))
+const setTags = (tags: string[]) => trade.value && setNote(trade.value, { tags })
+const setExits = (exits: string[]) => trade.value && setNote(trade.value, { exits })
+const setCat = (cat: string) => trade.value && setNote(trade.value, { cat })
 
 function close() {
   flushText()
@@ -140,19 +136,31 @@ onBeforeUnmount(() => {
         </dl>
 
         <section>
-          <h4>{{ t('Метки') }}</h4>
-          <div class="tags">
-            <button v-for="tag in note?.tags ?? []" :key="tag" class="tagchip on" :title="t('Убрать метку')" @click="removeTag(tag)">#{{ tag }} <Icon name="x" :size="12" /></button>
-            <input v-model="tagInput" class="field tag-in" maxlength="24" :placeholder="t('новая метка')" :aria-label="t('Новая метка')" @keydown.enter.prevent="addTag()" @blur="addTag()" />
-          </div>
-          <div v-if="suggestions.length" class="tags sug">
-            <button v-for="tag in suggestions" :key="tag" class="tagchip" @click="addTag(tag)">#{{ tag }}</button>
+          <h4>{{ t('Причины входа') }}</h4>
+          <TagEditor :model-value="note?.tags ?? []" :suggestions="allTags" :placeholder="t('причина входа')" @update:model-value="setTags" />
+        </section>
+
+        <section>
+          <h4>{{ t('Причины выхода') }}</h4>
+          <TagEditor :model-value="note?.exits ?? []" :suggestions="allExits" :placeholder="t('причина выхода')" @update:model-value="setExits" />
+        </section>
+
+        <section>
+          <h4>{{ t('Категория') }}</h4>
+          <div class="dr-cats">
+            <button v-for="c in allCats" :key="c" class="tagchip" :class="{ on: note?.cat === c }" @click="setCat(note?.cat === c ? '' : c)">{{ c }}</button>
+            <input class="field tag-in" maxlength="32" :value="note?.cat && !allCats.includes(note.cat) ? note.cat : ''" :placeholder="t('новая категория')" :aria-label="t('Категория сделки')" @change="(setCat(($event.target as HTMLInputElement).value), (($event.target as HTMLInputElement).value = ''))" />
           </div>
         </section>
 
         <section>
-          <h4>{{ t('Заметка') }}</h4>
-          <textarea v-model="text" class="field note" rows="5" maxlength="4000" :placeholder="t('Почему вошёл, что пошло не так, что повторить в следующий раз')" @input="saveText" @blur="flushText" />
+          <h4>{{ t('Описание') }}</h4>
+          <textarea v-model="text" class="field note" rows="3" maxlength="4000" :placeholder="t('Почему вошёл: что увидел на графике, какой был план')" @input="saveText" @blur="flushText" />
+        </section>
+
+        <section>
+          <h4>{{ t('Вывод') }}</h4>
+          <textarea v-model="out" class="field note" rows="3" maxlength="4000" :placeholder="t('Что получилось, что пошло не так, что повторить в следующий раз')" @input="saveText" @blur="flushText" />
         </section>
       </div>
     </aside>
@@ -283,6 +291,12 @@ onBeforeUnmount(() => {
   color: var(--text);
   background: var(--accent-soft);
   border-color: transparent;
+}
+.dr-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
 }
 .tag-in {
   width: 130px;
