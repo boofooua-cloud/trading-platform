@@ -2,10 +2,10 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import Modal from './Modal.vue'
 import Icon from './Icon.vue'
-import { app, toast } from '../stores/app'
-import { captureScene, scenePosition, sceneShot } from '../chart/scene'
+import { activePane, app, toast } from '../stores/app'
+import { captureScene, scenePositions, sceneShot } from '../chart/scene'
 import { loadTest, newTestId, saveTest } from '../lib/testJournal'
-import { rrOf, type TestEntry } from '../lib/scene'
+import { posDone, posFilled, rrOf, type TestEntry, type TestPos } from '../lib/scene'
 import { fmtPrice, precisionOf } from '../lib/format'
 import { symbolKey } from '../types'
 import { learn } from '../stores/tips'
@@ -15,15 +15,17 @@ import { locale, t } from '../lib/i18n'
  * «В журнал тестов»: графики как они стоят сейчас — раскладка, место и масштаб каждого окна, уровни,
  * позиции и тексты — сохраняются записью в журнале сделок (раздел «Тесты») и открываются оттуда так же.
  */
-const found = scenePosition()
-const pos = found.pos
-const ref0 = found.ref
-const precision = precisionOf(symbolKey(ref0), pos?.entry ?? 1)
-const price = (v: number) => fmtPrice(v, precision)
-const day = new Date((pos?.t ?? Date.now() / 1000) * 1000).toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: 'numeric' })
+const list = scenePositions()
+const ref0 = { ...activePane.value.symbol }
+const price = (p: TestPos, v: number) => fmtPrice(v, precisionOf(symbolKey(p.ref), p.entry))
+const first = list[0]
+const day = new Date((first?.t ?? Date.now() / 1000) * 1000).toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: 'numeric' })
+/** итог видимых позиций в рисках */
+const total = computed(() => list.filter(posDone).reduce((sum, p) => sum + (p.r ?? 0), 0))
+const fmtR = (r: number) => `${r > 0 ? '+' : r < 0 ? '−' : ''}${Math.abs(r).toFixed(2)}R`
 
 const current = app.testEntry
-const title = ref(current?.title ?? [ref0.symbol, pos ? (pos.side === 'long' ? 'Long' : 'Short') : '', day].filter(Boolean).join(' '))
+const title = ref(current?.title ?? [first?.ref.symbol ?? ref0.symbol, list.length === 1 ? (first.side === 'long' ? 'Long' : 'Short') : '', day].filter(Boolean).join(' '))
 const tags = ref('')
 const text = ref('')
 /** открыта запись журнала: обновить её или сохранить новой */
@@ -40,7 +42,7 @@ const STATUS: Record<string, () => string> = {
   closed: () => t('закрыта по времени'),
   missed: () => t('цена не дошла до входа'),
 }
-const result = computed(() => (pos?.status ? STATUS[pos.status]() + (pos.status === 'pending' || pos.status === 'missed' ? '' : ` · ${(pos.r ?? 0) > 0 ? '+' : ''}${pos.r ?? 0}R`) : ''))
+const result = (p: TestPos) => (p.status ? STATUS[p.status]() + (posFilled(p) ? ` · ${fmtR(p.r ?? 0)}` : '') : '')
 const journalUrl = new URL('./journal/', location.href).href + '#/tests'
 
 onMounted(async () => {
@@ -68,7 +70,7 @@ async function save() {
     text: text.value.slice(0, 8000),
     tags: [...new Set(tags.value.split(/[,;#\n]+/).map((x) => x.trim().slice(0, 32)).filter(Boolean))].slice(0, 12),
     ref: ref0,
-    pos,
+    list,
     scene: captureScene(),
   }
   try {
@@ -96,16 +98,19 @@ async function save() {
       </div>
     </div>
     <form v-else class="ts" @submit.prevent="save">
-      <p class="hint">{{ t('Сохранятся раскладка окон, место и масштаб каждого графика, индикаторы, уровни, позиции и тексты монет в окнах.') }}</p>
-      <div v-if="pos" class="ts-pos">
-        <b :class="pos.side === 'long' ? 'up' : 'down'">{{ ref0.symbol }} {{ pos.side === 'long' ? 'Long' : 'Short' }}</b>
-        <span>{{ t('Вход') }} {{ price(pos.entry) }}</span>
-        <span>{{ t('Стоп') }} {{ price(pos.stop) }}</span>
-        <span>{{ t('Тейк') }} {{ price(pos.target) }}</span>
-        <span>R/R {{ rrOf(pos).toFixed(2) }}</span>
-        <span v-if="result" class="muted">{{ result }}</span>
+      <p class="hint">{{ t('Сохранится то, что на экране: раскладка окон, место и масштаб графиков, индикаторы и видимые уровни, позиции и тексты. Что осталось за краем экрана — в запись не попадёт.') }}</p>
+      <div v-if="list.length" class="ts-list">
+        <div v-for="p in list" :key="p.id" class="ts-pos">
+          <b :class="p.side === 'long' ? 'up' : 'down'">{{ p.ref.symbol }} {{ p.side === 'long' ? 'Long' : 'Short' }}</b>
+          <span>{{ t('Вход') }} {{ price(p, p.entry) }}</span>
+          <span>{{ t('Стоп') }} {{ price(p, p.stop) }}</span>
+          <span>{{ t('Тейк') }} {{ price(p, p.target) }}</span>
+          <span>R/R {{ rrOf(p).toFixed(2) }}</span>
+          <span v-if="result(p)" class="muted">{{ result(p) }}</span>
+        </div>
+        <p v-if="list.length > 1" class="hint">{{ t('Позиций на экране: {n}, итог {r}. В журнал идут только те, что видны хотя бы частью.', { n: list.length, r: fmtR(total) }) }}</p>
       </div>
-      <p v-else class="hint warn">{{ t('На {symbol} нет позиции: запись сохранится без неё. Чтобы в журнале были вход, стоп и тейк, нарисуйте позицию инструментом «Лонг» или «Шорт».', { symbol: ref0.symbol }) }}</p>
+      <p v-else class="hint warn">{{ t('На экране нет позиций: запись сохранится без них. Чтобы в журнале были сделки с итогом в R, нарисуйте позицию инструментом «Лонг» или «Шорт» — в запись попадут все, что видны на экране.') }}</p>
 
       <div v-if="current" class="ts-seg" role="radiogroup">
         <button type="button" role="radio" :aria-checked="update" :class="{ on: update }" @click="update = true">{{ t('Обновить запись') }}</button>
@@ -138,6 +143,13 @@ async function save() {
   font-size: 12px;
   color: var(--muted);
   margin-top: 4px;
+}
+.ts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 190px;
+  overflow-y: auto;
 }
 .ts-pos {
   display: flex;

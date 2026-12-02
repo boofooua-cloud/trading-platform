@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { armState, REPEAT_GAP_MS, stepAlert, type AlertRule } from '../src/lib/alertRules'
 import { firedToMark, outgoing } from '../src/lib/notify'
 import type { PriceAlert } from '../src/stores/alerts'
-import { decodeTrade, encodeTrade, planOk, rrOf, type TradeView } from '../src/lib/scene'
+import { decodeTrade, drawingVisible, encodeTrade, planOk, rrOf, type TestPos, type TradeView } from '../src/lib/scene'
+import type { Drawing } from '../src/stores/drawings'
+import { testTrade } from '../journal/src/store/tests'
+import { netOf } from '../journal/src/core/types'
 
 const NOW = 1_800_000_000_000
 const rule = (over: Partial<AlertRule> = {}): AlertRule => ({ price: 100, dir: 'up', ...over })
@@ -105,6 +108,38 @@ describe('сделка из журнала на графике', () => {
     expect(planOk(tr)).toBe(true)
     expect(planOk({ ...tr, side: 'long' })).toBe(false)
     expect(planOk({ ...tr, take: undefined })).toBe(false)
-    expect(rrOf({ side: 'short', entry: 100, stop: 110, target: 70, t: 0, t2: 0 })).toBe(3)
+    expect(rrOf({ entry: 100, stop: 110, target: 70 })).toBe(3)
+  })
+})
+
+describe('журнал тестов', () => {
+  const box = { t1: 1000, t2: 2000, p1: 100, p2: 200 }
+  const d = (type: Drawing['type'], pts: [number, number][], extra: Partial<Drawing> = {}): Drawing => ({ id: 'x', type, color: '#fff', pts: pts.map(([t, p]) => ({ t, p })), ...extra })
+
+  it('в запись идёт только то, что видно на экране хотя бы частью', () => {
+    // позиция: [вход, {правый край, цель}, {время входа, стоп}]
+    expect(drawingVisible(d('long', [[1500, 150], [1800, 170], [1500, 140]]), box)).toBe(true)
+    expect(drawingVisible(d('long', [[900, 190], [1100, 260], [900, 180]]), box)).toBe(true) // краем
+    expect(drawingVisible(d('long', [[100, 150], [900, 170], [100, 140]]), box)).toBe(false) // левее экрана
+    expect(drawingVisible(d('short', [[1500, 300], [1800, 250], [1500, 320]]), box)).toBe(false) // выше экрана
+    expect(drawingVisible(d('hline', [[5, 150]]), box)).toBe(true)
+    expect(drawingVisible(d('hline', [[1500, 250]]), box)).toBe(false)
+    expect(drawingVisible(d('hray', [[2500, 150]]), box)).toBe(false)
+    expect(drawingVisible(d('ray', [[500, 150], [700, 150]]), box)).toBe(true)
+    expect(drawingVisible(d('trend', [[500, 150], [700, 150]]), box)).toBe(false)
+    expect(drawingVisible(d('text', [[5, 5]], { pin: { x: 0.1, y: 0.1 } }), box)).toBe(true)
+  })
+
+  it('позиция становится сделкой журнала с результатом в R', () => {
+    const pos: TestPos = { id: 'p1', ref: { exchange: 'bybit', market: 'futures', symbol: 'ETHUSDT' }, side: 'short', entry: 3000, stop: 3100, target: 2700, t: 1000, t2: 9000, status: 'tp', r: 3, ft: 1200, xt: 5000, xp: 2700 }
+    const tr = testTrade('e1', pos)!
+    expect(tr).toMatchObject({ id: 'tests:e1-p1', acct: 'tests', sym: 'ETHUSDT', side: -1, open: 1_200_000, close: 5_000_000, entry: 3000, exit: 2700 })
+    expect(netOf(tr)).toBe(3)
+    // по ценам выходит то же: объём — единица на риск
+    expect((tr.exit - tr.entry) * tr.side * tr.qty).toBeCloseTo(3)
+    expect(netOf(testTrade('e1', { ...pos, status: 'sl', r: -1, xp: 3100 })!)).toBe(-1)
+    expect(testTrade('e1', { ...pos, status: 'open', r: 0.4 })).toMatchObject({ close: 0, gross: 0 })
+    expect(testTrade('e1', { ...pos, status: 'missed', r: 0 })).toBe(null)
+    expect(testTrade('e1', { ...pos, status: 'pending', r: 0 })).toBe(null)
   })
 })

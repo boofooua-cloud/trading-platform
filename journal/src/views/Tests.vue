@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import Icon from '../../../src/components/Icon.vue'
-import { rrOf, type TestEntry } from '../../../src/lib/scene'
+import { posFilled, rrOf, type TestEntry } from '../../../src/lib/scene'
 import JModal from '../components/JModal.vue'
 import TagEditor from '../components/TagEditor.vue'
 import { fmtDate, fmtPrice } from '../lib/format'
 import { t } from '../lib/i18n'
-import { patchTest, removeTest, shots, tests, testsState, testStats } from '../store/tests'
-import { openTestChart, tvxHome } from '../store/view'
+import { prefs } from '../store/journal'
+import { entryResult, patchTest, removeTest, shots, tests, testsState } from '../store/tests'
+import { openTestChart, tvxHome, ui } from '../store/view'
 
 /**
  * Журнал тестов: записи из терминала tvx (кнопка «В журнал тестов») — графики с уровнями, позицией
@@ -27,9 +28,8 @@ const tags = computed(() => {
   return [...count].sort((a, b) => b[1] - a[1]).map(([x]) => x)
 })
 const kind = (e: TestEntry): 'win' | 'loss' | 'open' => {
-  const s = e.pos?.status
-  if (s !== 'tp' && s !== 'sl' && s !== 'closed') return 'open'
-  return (e.pos?.r ?? 0) > 0 ? 'win' : 'loss'
+  const res = entryResult(e)
+  return !res.done ? 'open' : res.r > 0 ? 'win' : 'loss'
 }
 const list = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -40,7 +40,19 @@ const list = computed(() => {
       (!q || e.title.toLowerCase().includes(q) || e.text.toLowerCase().includes(q) || e.ref.symbol.toLowerCase().includes(q)),
   )
 })
-const stats = computed(() => testStats(list.value))
+/** сводка по позициям показанных записей — в рисках */
+const stats = computed(() => {
+  const all = list.value.flatMap((e) => e.list).filter((p) => p.status === 'tp' || p.status === 'sl' || p.status === 'closed')
+  const rs = all.map((p) => p.r ?? 0)
+  const sumR = rs.reduce((a, b) => a + b, 0)
+  const wins = rs.filter((r) => r > 0).length
+  return { count: list.value.length, done: all.length, wins, losses: rs.filter((r) => r < 0).length, sumR, avgR: all.length ? sumR / all.length : 0, winRate: all.length ? wins / all.length : 0 }
+})
+/** Сводка, список сделок и журнал — по тестам: тот же журнал, только из сохранённых графиков */
+function analyze() {
+  prefs.tests = true
+  ui.tab = 'board'
+}
 const editing = computed(() => tests[editId.value])
 
 const OUTCOMES: { id: 'all' | 'win' | 'loss' | 'open'; label: () => string }[] = [
@@ -77,9 +89,9 @@ function remove() {
   <div class="tj">
     <div class="tiles">
       <div class="card tile">
-        <span class="cap">{{ t('Тестов') }}</span>
+        <span class="cap">{{ t('Сохранённых графиков') }}</span>
         <span class="tile-num">{{ stats.count }}</span>
-        <span class="tile-sub">{{ t('с итогом: {n}', { n: stats.done }) }}</span>
+        <span class="tile-sub">{{ t('сделок с итогом: {n}', { n: stats.done }) }}</span>
       </div>
       <div class="card tile">
         <span class="cap">{{ t('В плюс') }}</span>
@@ -89,7 +101,7 @@ function remove() {
       <div class="card tile">
         <span class="cap">{{ t('Итог в R') }}</span>
         <span class="tile-num" :class="tone(stats.sumR)">{{ stats.done ? fmtR(stats.sumR) : '—' }}</span>
-        <span class="tile-sub">{{ t('в среднем {r} на тест', { r: stats.done ? fmtR(stats.avgR) : '—' }) }}</span>
+        <span class="tile-sub">{{ t('в среднем {r} на сделку', { r: stats.done ? fmtR(stats.avgR) : '—' }) }}</span>
       </div>
     </div>
 
@@ -99,6 +111,7 @@ function remove() {
         <div class="tj-seg" role="radiogroup" :aria-label="t('Итог теста')">
           <button v-for="o in OUTCOMES" :key="o.id" role="radio" :aria-checked="outcome === o.id" :class="{ on: outcome === o.id }" @click="outcome = o.id">{{ o.label() }}</button>
         </div>
+        <button class="btn primary" :title="t('Сводка, список сделок, журнал и отборы — по тестам, результат в R')" @click="analyze"><Icon name="dashboard" :size="16" /> {{ t('Разобрать как журнал') }}</button>
         <a class="btn bordered tj-new" :href="tvxHome()"><Icon name="chart" :size="16" /> {{ t('Новый тест — в терминале') }}</a>
       </div>
       <div v-if="tags.length" class="tj-tags">
@@ -120,22 +133,25 @@ function remove() {
             <button class="btn sm" :title="t('Название, метки, описание')" :aria-label="t('Название, метки, описание')" @click="edit(e)"><Icon name="pencil" :size="15" /></button>
           </div>
           <div class="tj-line">
-            <span>{{ e.ref.symbol }}</span>
-            <span v-if="e.pos" class="pill" :class="e.pos.side">{{ e.pos.side === 'long' ? 'Long' : 'Short' }}</span>
-            <span v-if="e.pos?.status" class="tj-res" :class="kind(e)">
-              {{ STATUS[e.pos.status]() }}<template v-if="e.pos.status !== 'pending' && e.pos.status !== 'missed'"> · {{ fmtR(e.pos.r ?? 0) }}</template>
-            </span>
+            <span>{{ [...new Set(e.list.map((p) => p.ref.symbol))].join(', ') || e.ref.symbol }}</span>
+            <span v-if="e.list.length > 1" class="muted">{{ t('позиций: {n}', { n: e.list.length }) }}</span>
+            <span v-if="entryResult(e).done" class="tj-res" :class="kind(e)">{{ fmtR(entryResult(e).r) }}</span>
           </div>
-          <dl v-if="e.pos" class="tj-pos">
-            <div><dt>{{ t('Вход') }}</dt><dd>{{ fmtPrice(e.pos.entry) }}</dd></div>
-            <div><dt>{{ t('Стоп') }}</dt><dd>{{ fmtPrice(e.pos.stop) }}</dd></div>
-            <div><dt>{{ t('Тейк') }}</dt><dd>{{ fmtPrice(e.pos.target) }}</dd></div>
-            <div><dt>R/R</dt><dd>{{ rrOf(e.pos).toFixed(2) }}</dd></div>
-          </dl>
+          <div v-if="e.list.length" class="tj-rows">
+            <div v-for="p in e.list.slice(0, 4)" :key="p.id" class="tj-row">
+              <span class="pill" :class="p.side">{{ p.side === 'long' ? 'Long' : 'Short' }}</span>
+              <span>{{ fmtPrice(p.entry) }}</span>
+              <span class="muted">R/R {{ rrOf(p).toFixed(2) }}</span>
+              <span class="tj-st" :class="posFilled(p) ? ((p.r ?? 0) > 0 ? 'win' : (p.r ?? 0) < 0 ? 'loss' : '') : ''">
+                {{ p.status ? STATUS[p.status]() : '' }}<template v-if="posFilled(p)"> · {{ fmtR(p.r ?? 0) }}</template>
+              </span>
+            </div>
+            <span v-if="e.list.length > 4" class="muted tj-more">{{ t('…и ещё {n}', { n: e.list.length - 4 }) }}</span>
+          </div>
           <p v-else class="muted tj-nopos">{{ t('Без позиции: только графики и разметка') }}</p>
           <p v-if="e.text" class="tj-text">{{ e.text }}</p>
           <div class="muted tj-meta">
-            {{ fmtDate(e.pos ? e.pos.t * 1000 : e.at, true) }}<template v-for="x in e.tags" :key="x"> · #{{ x }}</template>
+            {{ fmtDate(e.list[0] ? e.list[0].t * 1000 : e.at, true) }}<template v-for="x in e.tags" :key="x"> · #{{ x }}</template>
           </div>
         </div>
       </article>
@@ -148,7 +164,7 @@ function remove() {
       <template v-else-if="testsState.loaded">
         <h3>{{ t('Журнал тестов пока пуст') }}</h3>
         <p class="muted">
-          {{ t('Разметьте в терминале tvx ситуацию на истории — уровни, позицию инструментом «Лонг» или «Шорт», тексты — и нажмите кнопку с колбой «В журнал тестов». Запись появится здесь и откроется на графике так же, как вы её сохранили.') }}
+          {{ t('Разметьте в терминале tvx ситуацию на истории — уровни, позиции инструментом «Лонг» или «Шорт», тексты — и нажмите кнопку с колбой «В журнал тестов». В запись попадёт всё, что видно на экране; позиции станут сделками с итогом в R, и с ними можно работать как с обычным журналом.') }}
         </p>
         <a class="btn primary" :href="tvxHome()"><Icon name="chart" :size="16" /> {{ t('Открыть терминал') }}</a>
       </template>
@@ -299,19 +315,29 @@ function remove() {
 .tj-res.loss {
   color: var(--down);
 }
-.tj-pos {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
-  margin: 0;
+.tj-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
-.tj-pos dt {
+.tj-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.tj-st {
+  margin-left: auto;
   color: var(--muted);
-  font-size: 11.5px;
 }
-.tj-pos dd {
-  margin: 1px 0 0;
-  font-size: 13px;
+.tj-st.win {
+  color: var(--up);
+}
+.tj-st.loss {
+  color: var(--down);
+}
+.tj-more {
+  font-size: 11.5px;
 }
 .tj-nopos,
 .tj-text {

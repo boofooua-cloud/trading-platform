@@ -345,5 +345,5 @@ export default {
   'Оповещение при каждом пересечении': 'An alert on every crossing',
   'У оповещения есть настройки: условие, срок, сообщение и «Каждый раз» — оно остаётся и срабатывает при каждом пересечении. Откройте их шестерёнкой.': 'An alert has settings: condition, expiration, message and Every time — it stays and fires on every crossing. Open them with the gear.',
   'Журнал тестов': 'Test journal',
-  'Кнопка с колбой сохраняет графики как есть — раскладку, масштаб, уровни, позицию и тексты — в журнал тестов. Оттуда запись открывается так же.': 'The flask button saves the charts as they are — layout, scale, levels, position and texts — to the test journal. An entry opens from there the same way.',
+  'Кнопка с колбой сохраняет в журнал тестов то, что на экране: раскладку, масштаб, уровни и все видимые позиции. В журнале они — сделки с итогом в R.': 'The flask button saves what is on screen to the test journal: layout, scale, levels and every visible position. In the journal they are trades with a result in R.',
 } satisfies Record<string, string>

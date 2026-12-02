@@ -25,8 +25,11 @@ export interface Scene {
   drawings: Record<string, Drawing[]>
 }
 
-/** Позиция записи журнала тестов: то, что нарисовано инструментом «Лонг» или «Шорт» */
+/** Позиция записи журнала тестов: то, что нарисовано инструментом «Лонг» или «Шорт» и видно на экране */
 export interface TestPos {
+  /** идентификатор рисунка: по нему позиция записи остаётся той же при обновлении */
+  id: string
+  ref: SymbolRef
   side: 'long' | 'short'
   entry: number
   stop: number
@@ -36,11 +39,16 @@ export interface TestPos {
   t2: number
   /** чем закончилась по свечам на момент сохранения */
   status?: 'pending' | 'open' | 'tp' | 'sl' | 'closed' | 'missed'
-  /** результат в R */
+  /** результат в R — в рисках: сколько расстояний «вход — стоп» прошла цена */
   r?: number
+  /** свеча, на которой исполнился вход, и где сделка закрылась (или где она сейчас), с */
+  ft?: number
+  xt?: number
+  /** цена закрытия */
+  xp?: number
 }
 
-/** Запись журнала тестов */
+/** Запись журнала тестов: сохранённые графики и все позиции, которые были видны на экране */
 export interface TestEntry {
   id: string
   /** когда сохранена, мс */
@@ -48,15 +56,50 @@ export interface TestEntry {
   title: string
   text: string
   tags: string[]
+  /** монета активного окна */
   ref: SymbolRef
-  pos?: TestPos
+  list: TestPos[]
   scene: Scene
 }
 
 /** Отношение прибыли к риску */
-export const rrOf = (p: TestPos): number => {
+export const rrOf = (p: Pick<TestPos, 'entry' | 'stop' | 'target'>): number => {
   const risk = Math.abs(p.entry - p.stop)
   return risk ? Math.abs(p.target - p.entry) / risk : 0
+}
+
+/** У позиции есть итог: закрыта по тейку, стопу или по времени */
+export const posDone = (p: TestPos) => p.status === 'tp' || p.status === 'sl' || p.status === 'closed'
+/** Позиция была сделкой: вход исполнился */
+export const posFilled = (p: TestPos) => posDone(p) || p.status === 'open'
+
+/** Что видно в окне графика: границы по времени (с) и цене */
+export interface ViewBox {
+  t1: number
+  t2: number
+  p1: number
+  p2: number
+}
+
+/**
+ * Виден ли рисунок в окне хотя бы частью. В запись журнала тестов попадает только то, что на экране:
+ * позиции и уровни, оставшиеся за его краем, в неё не идут.
+ */
+export function drawingVisible(d: Drawing, box: ViewBox): boolean {
+  // закреплённый на экране текст и рисунки в панелях индикаторов видны всегда
+  if (d.pin || d.ind) return true
+  if (!d.pts.length) return false
+  const inT = (t: number) => t >= box.t1 && t <= box.t2
+  const inP = (p: number) => p >= box.p1 && p <= box.p2
+  if (d.type === 'hline') return inP(d.pts[0].p)
+  if (d.type === 'hray') return inP(d.pts[0].p) && d.pts[0].t <= box.t2
+  if (d.type === 'vline') return inT(d.pts[0].t)
+  if (d.type === 'cross') return inT(d.pts[0].t) || inP(d.pts[0].p)
+  const ts = d.pts.map((p) => p.t)
+  const ps = d.pts.map((p) => p.p)
+  // луч уходит вправо за вторую точку
+  const tMax = d.type === 'ray' ? Infinity : Math.max(...ts)
+  return Math.min(...ts) <= box.t2 && tMax >= box.t1 && Math.min(...ps) <= box.p2 && Math.max(...ps) >= box.p1
 }
 
 // ---------- сделка из журнала на графике ----------

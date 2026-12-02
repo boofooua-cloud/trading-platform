@@ -276,8 +276,6 @@ export default {
   'В журнал тестов': 'To the test journal',
   'Запись сохранена. В журнале она откроется на графике так же, как сейчас.': 'Entry saved. In the journal it opens on the chart exactly as it is now.',
   'Открыть журнал тестов': 'Open the test journal',
-  'Сохранятся раскладка окон, место и масштаб каждого графика, индикаторы, уровни, позиции и тексты монет в окнах.': 'Saved: the window layout, each chart’s place and scale, indicators, and the levels, positions and texts of the symbols in the windows.',
-  'На {symbol} нет позиции: запись сохранится без неё. Чтобы в журнале были вход, стоп и тейк, нарисуйте позицию инструментом «Лонг» или «Шорт».': 'There is no position on {symbol}: the entry is saved without one. To have entry, stop and target in the journal, draw a position with the Long or Short tool.',
   'Обновить запись': 'Update the entry',
   'Новая запись': 'New entry',
   'Метки через запятую': 'Tags, comma separated',
@@ -292,4 +290,7 @@ export default {
   'Отмена': 'Cancel',
   'Сохранить': 'Save',
   'Готово': 'Done',
+  'Сохранится то, что на экране: раскладка окон, место и масштаб графиков, индикаторы и видимые уровни, позиции и тексты. Что осталось за краем экрана — в запись не попадёт.': 'What is on screen gets saved: the window layout, the charts’ place and scale, indicators and the visible levels, positions and texts. Whatever is beyond the edge of the screen is left out.',
+  'Позиций на экране: {n}, итог {r}. В журнал идут только те, что видны хотя бы частью.': 'Positions on screen: {n}, total {r}. Only those at least partly visible go to the journal.',
+  'На экране нет позиций: запись сохранится без них. Чтобы в журнале были сделки с итогом в R, нарисуйте позицию инструментом «Лонг» или «Шорт» — в запись попадут все, что видны на экране.': 'There are no positions on screen: the entry is saved without them. To get trades with a result in R in the journal, draw a position with the Long or Short tool — every one visible on screen is included.',
 } satisfies Record<string, string>

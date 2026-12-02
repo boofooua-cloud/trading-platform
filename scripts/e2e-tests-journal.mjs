@@ -86,6 +86,8 @@ const drawings = {
   [KEY]: [
     { id: 'lvl1', type: 'hline', pts: [{ t: T0, p: +(P0 * 1.004).toFixed(1) }], color: '#e8a838', width: 1, dash: 'solid' },
     { id: 'txt1', type: 'text', pts: [{ t: T0 - 6 * 3600, p: +(P0 * 1.008).toFixed(1) }], color: '#d6dbe4', text: 'проверка пробоя', size: 14, bg: true },
+    // эта позиция — три года назад: на экране её нет, в запись она попасть не должна
+    { id: 'old1', type: 'short', color: '#4c8dff', pts: [{ t: T0 - 1100 * 86400, p: P0 }, { t: T0 - 1099 * 86400, p: +(P0 * 0.97).toFixed(1) }, { t: T0 - 1100 * 86400, p: +(P0 * 1.01).toFixed(1) }] },
     { id: 'pos1', type: 'long', color: '#4c8dff', pts: [{ t: T0, p: P0 }, { t: T0 + 30 * 3600, p: +(P0 * 1.02).toFixed(1) }, { t: T0, p: +(P0 * 0.99).toFixed(1) }] },
   ],
 }
@@ -171,6 +173,7 @@ try {
   const appBefore = await page.evaluate(() => localStorage.getItem('tvx:app'))
   await page.locator('button[title^="В журнал тестов"]').click()
   await page.waitForSelector('#ts-title')
+  check((await page.locator('.ts-pos').count()) === 1, 'в запись идёт только позиция, которая видна на экране')
   const posLine = await page.locator('.ts-pos').innerText()
   check(/BTCUSDT Long/.test(posLine) && /R\/R 2\.00/.test(posLine), 'в окне сохранения видна позиция', posLine)
   await page.fill('#ts-title', 'Пробой уровня BTC')
@@ -191,9 +194,10 @@ try {
   )
   const entry = stored[0]
   check(stored.length === 1 && entry.title === 'Пробой уровня BTC' && entry.tags.join() === 'пробой,тест', 'запись легла в базу журнала')
-  check(entry?.pos?.side === 'long' && entry.pos.entry === P0 && ['tp', 'sl', 'open', 'closed'].includes(entry.pos.status), 'позиция и её итог записаны', JSON.stringify(entry?.pos))
+  const pos = entry?.list?.[0]
+  check(entry?.list?.length === 1 && pos.side === 'long' && pos.entry === P0 && ['tp', 'sl', 'open', 'closed'].includes(pos.status) && pos.ft > 0, 'позиция и её итог в R записаны', JSON.stringify(entry?.list))
   check(entry?.scene.panes.length === 3 && entry.scene.panes.every((p) => p.view && Math.abs(p.view.center - (T0 + 8 * 3600)) < 40 * 86400), 'у каждого окна записано место графика', JSON.stringify(entry?.scene.panes.map((p) => p.view?.center)))
-  check(entry?.scene.drawings[KEY]?.length === 3, 'уровень, текст и позиция — в записи')
+  check(entry?.scene.drawings[KEY]?.length === 3 && !entry.scene.drawings[KEY].some((x) => x.id === 'old1'), 'уровень, текст и позиция — в записи; рисунок за экраном — нет', (entry?.scene.drawings[KEY] ?? []).map((x) => x.id).join())
   await page.locator('.ts-btns .btn').last().click()
 
   // ---------- журнал: раздел «Тесты» и запись на графике ----------
@@ -219,6 +223,28 @@ try {
   await jr.keyboard.press('Escape')
   check((await jr.locator('.cm-frame').count()) === 0, 'Esc закрывает окно графика')
   check((await page.evaluate(() => localStorage.getItem('tvx:app'))) === appBefore, 'встроенный график не изменил рабочее место терминала')
+
+  // ---------- журнал тестов как обычный журнал: позиции — сделки, результат в R ----------
+  await jr.goto(site + 'journal/#/tests')
+  await jr.waitForSelector('.tj-card')
+  await jr.getByText('Разобрать как журнал').click()
+  await jr.waitForSelector('.demo-bar')
+  await sleep(1500)
+  await snap('journal-tests-board', jr)
+  await jr.goto(site + 'journal/#/trades')
+  await jr.waitForSelector('table tbody tr', { timeout: 15000 })
+  check((await jr.locator('table tbody tr').count()) === 1, 'позиция теста — сделка в списке сделок')
+  await jr.locator('table tbody tr').first().click()
+  await jr.waitForSelector('.dr-chart')
+  const hero = await jr.locator('.dr .hero-num').innerText()
+  check(new RegExp(`^[+−]?${Math.abs(pos.r).toFixed(2).replace('.', '[.,]')}\\s*R$`).test(hero.trim()), 'результат сделки — в R', hero)
+  await snap('journal-tests-trade', jr)
+  await jr.locator('.dr-chart').click()
+  await jr.waitForSelector('.cm-frame')
+  check(/#test=/.test((await jr.locator('.cm-frame').getAttribute('src')) ?? ''), 'сделка теста открывает сохранённый график')
+  await jr.keyboard.press('Escape')
+  await jr.keyboard.press('Escape')
+  await jr.locator('.mode button').first().click()
 
   // ---------- журнал: сделка на графике ----------
   await jr.goto(site + 'journal/')

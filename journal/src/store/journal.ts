@@ -68,6 +68,10 @@ export const prefs = reactive({
   /** глубина истории отдельных счетов (выбрана на вкладке «Счета» или взята общая при подключении) */
   depths: {} as Record<string, number>,
   demo: false,
+  /** открыт журнал тестов: вместо сделок с биржи — позиции с сохранённых графиков, результат в R */
+  tests: false,
+  /** период списка сделок в журнале тестов (у него свой: тесты делают на давней истории) */
+  testRange: { id: 'all' } as Period,
   ...load<object>('j:prefs', {}),
 })
 watch(prefs, () => save('j:prefs', prefs), { deep: true })

@@ -15,7 +15,8 @@ function close() {
   ui.chart = null
 }
 function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
+  // окно закрыто — клавиша не наша: Esc достаётся карточке сделки и диалогам
+  if (e.key === 'Escape' && ui.chart) {
     e.stopPropagation()
     close()
   }

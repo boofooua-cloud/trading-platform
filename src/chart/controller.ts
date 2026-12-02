@@ -417,6 +417,16 @@ export class ChartController {
     }
   }
 
+  /** Что сейчас видно в области цены: границы по времени (с) и по цене; null — свечей нет */
+  visibleBox(): { t1: number; t2: number; p1: number; p2: number } | null {
+    const r = this.chart.timeScale().getVisibleLogicalRange()
+    if (!r || !this.bars.length) return null
+    const a = this.priceAt(0)
+    const b = this.priceAt(this.chart.paneSize(0).height)
+    if (a == null || b == null) return null
+    return { t1: this.logicalToTime(r.from), t2: this.logicalToTime(r.to), p1: Math.min(a, b), p2: Math.max(a, b) }
+  }
+
   /** Ставит график в заданный вид; false — свечи ещё грузятся (вид применится после загрузки) */
   showView(): boolean {
     if (this.ui.loading || !this.bars.length || this.loadedKey !== symbolKey(this.pane.symbol)) return false

@@ -1,9 +1,10 @@
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
 import { deleteTest, loadShot, loadTests, onTestsChanged, saveTest } from '../../../src/lib/testJournal'
-import type { TestEntry, TestPos } from '../../../src/lib/scene'
+import { posDone, posFilled, type TestEntry, type TestPos } from '../../../src/lib/scene'
+import { TESTS, type Trade } from '../core/types'
 import { onWake } from '../../../src/lib/wake'
 import { kvGet, kvSet } from './db'
-import { state } from './journal'
+import { state, trades } from './journal'
 import { registerUserDocFamily } from './userdocs'
 
 /**
@@ -23,12 +24,24 @@ const GONE_KEEP = 90 * 86_400_000
 const str = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : '')
 const num = (v: unknown): v is number => typeof v === 'number' && isFinite(v)
 
-function cleanPos(raw: unknown): TestPos | undefined {
+function cleanPos(raw: unknown): TestPos | null {
   const p = (raw ?? {}) as Partial<TestPos>
-  if (!num(p.entry) || !num(p.stop) || !num(p.target) || !num(p.t)) return undefined
-  const out: TestPos = { side: p.side === 'short' ? 'short' : 'long', entry: p.entry, stop: p.stop, target: p.target, t: p.t, t2: num(p.t2) ? p.t2 : p.t }
+  if (!num(p.entry) || !num(p.stop) || !num(p.target) || !num(p.t) || typeof p.id !== 'string' || !/^[A-Za-z0-9]{1,24}$/.test(p.id) || typeof p.ref?.symbol !== 'string') return null
+  const out: TestPos = {
+    id: p.id,
+    ref: { exchange: p.ref.exchange === 'bybit' ? 'bybit' : 'binance', market: p.ref.market === 'spot' ? 'spot' : 'futures', symbol: str(p.ref.symbol, 24) },
+    side: p.side === 'short' ? 'short' : 'long',
+    entry: p.entry,
+    stop: p.stop,
+    target: p.target,
+    t: p.t,
+    t2: num(p.t2) ? p.t2 : p.t,
+  }
   if (typeof p.status === 'string' && ['pending', 'open', 'tp', 'sl', 'closed', 'missed'].includes(p.status)) out.status = p.status
   if (num(p.r)) out.r = p.r
+  if (num(p.ft)) out.ft = p.ft
+  if (num(p.xt)) out.xt = p.xt
+  if (num(p.xp)) out.xp = p.xp
   return out
 }
 
@@ -43,9 +56,51 @@ function clean(raw: unknown): TestEntry | null {
     text: str(e.text, 8000),
     tags: Array.isArray(e.tags) ? e.tags.filter((x): x is string => typeof x === 'string').map((x) => x.slice(0, 32)).slice(0, 12) : [],
     ref: { exchange: e.ref.exchange === 'bybit' ? 'bybit' : 'binance', market: e.ref.market === 'spot' ? 'spot' : 'futures', symbol: str(e.ref.symbol, 24) },
-    pos: cleanPos(e.pos),
+    list: (Array.isArray(e.list) ? e.list : []).slice(0, 200).map(cleanPos).filter((p): p is TestPos => !!p),
     scene: e.scene,
   }
+}
+
+/**
+ * Позиция как сделка журнала: с ней работают те же доски, список, отборы и пометки, что и со сделками
+ * с биржи. Объём — единица, делённая на риск, поэтому результат сделки равен её итогу в R.
+ * Позиции, вход которых не исполнился, сделками не считаются.
+ */
+export function testTrade(entryId: string, p: TestPos): Trade | null {
+  if (!posFilled(p)) return null
+  const risk = Math.abs(p.entry - p.stop)
+  if (!risk) return null
+  const done = posDone(p)
+  const qty = 1 / risk
+  return {
+    id: `${TESTS}:${entryId}-${p.id}`,
+    acct: TESTS,
+    sym: p.ref.symbol,
+    side: p.side === 'long' ? 1 : -1,
+    open: (p.ft ?? p.t) * 1000,
+    close: done ? Math.max(p.xt ?? p.t2, p.ft ?? p.t) * 1000 : 0,
+    entry: p.entry,
+    exit: done ? (p.xp ?? 0) : 0,
+    qty,
+    vol: p.entry * qty * (done ? 2 : 1),
+    gross: done ? (p.r ?? 0) : 0,
+    fee: 0,
+    funding: 0,
+    fills: done ? 2 : 1,
+  }
+}
+
+/** Сделки журнала тестов — из всех записей; одна и та же позиция из двух записей считается один раз */
+function rebuildTrades() {
+  const byPos = new Map<string, Trade>()
+  for (const e of Object.values(tests).sort((a, b) => a.at - b.at)) {
+    for (const p of e.list) {
+      const tr = testTrade(e.id, p)
+      // позицию могли сохранить ещё раз в другой записи — берётся более поздняя
+      if (tr) byPos.set(`${p.ref.symbol}|${p.id}|${p.t}|${p.entry}`, tr)
+    }
+  }
+  trades[TESTS] = [...byPos.values()].sort((a, b) => a.open - b.open)
 }
 
 async function reload() {
@@ -66,6 +121,8 @@ async function reload() {
   testsState.loaded = true
   state.rev++
 }
+
+watch(tests, rebuildTrades, { deep: true })
 
 export async function initTests() {
   const saved = await kvGet<Record<string, number>>('testsGone')
@@ -120,26 +177,8 @@ export function removeTest(id: string) {
   state.rev++
 }
 
-export interface TestStats {
-  count: number
-  /** закрытые по тейку или стопу (и по времени) — у них есть итог */
-  done: number
-  wins: number
-  losses: number
-  /** сумма и среднее в R по закрытым */
-  sumR: number
-  avgR: number
-  /** доля прибыльных среди закрытых, 0…1 */
-  winRate: number
-}
-
-const CLOSED = new Set(['tp', 'sl', 'closed'])
-
-/** Итог набора записей: сколько тестов закрылось в плюс и что это дало в R */
-export function testStats(list: TestEntry[]): TestStats {
-  const done = list.filter((e) => e.pos?.status && CLOSED.has(e.pos.status))
-  const rs = done.map((e) => e.pos!.r ?? 0)
-  const wins = rs.filter((r) => r > 0).length
-  const sumR = rs.reduce((a, b) => a + b, 0)
-  return { count: list.length, done: done.length, wins, losses: rs.filter((r) => r < 0).length, sumR, avgR: done.length ? sumR / done.length : 0, winRate: done.length ? wins / done.length : 0 }
+/** Итог записи: сколько её позиций закрылось и что они дали в R */
+export function entryResult(e: TestEntry): { done: number; r: number } {
+  const done = e.list.filter(posDone)
+  return { done: done.length, r: done.reduce((sum, p) => sum + (p.r ?? 0), 0) }
 }

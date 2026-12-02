@@ -5,53 +5,77 @@ import { forceView, type ChartView } from '../stores/views'
 import { getTf } from '../lib/timeframes'
 import { embedded } from '../lib/embed'
 import { fmtPrice } from '../lib/format'
-import { planOk, type Scene, type ScenePane, type TestPos, type TradeView } from '../lib/scene'
+import { drawingVisible, planOk, type Scene, type ScenePane, type TestPos, type TradeView, type ViewBox } from '../lib/scene'
 import { t } from '../lib/i18n'
 import { chartAt } from './registry'
 import { isPosition } from './drawings'
-import { evaluatePosition, latestPosition } from './position'
+import { evaluatePosition } from './position'
 import { composeAll } from './snapshot'
 
 /** Сцены: снять то, что сейчас на экране, и открыть сохранённое так же (см. lib/scene.ts) */
 
 const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v))
 
-/** Снимает сцену: раскладка, окна с их местом и масштабом, рисунки показанных монет */
-export function captureScene(): Scene {
-  const n = paneCount.value
-  const panes: ScenePane[] = []
-  const draw: Record<string, Drawing[]> = {}
-  for (let i = 0; i < n; i++) {
-    const p = app.panes[i]
-    panes.push({ ...plain(p), view: chartAt(i)?.currentView() ?? null })
-    const key = symbolKey(p.symbol)
-    if (drawings[key]?.length) draw[key] = plain(drawings[key])
+/** Окна раскладки с тем, что в них видно; у окна, где свечи ещё не загружены, box — null */
+function panes() {
+  const out: { key: string; ref: SymbolRef; box: ViewBox | null; chart: ReturnType<typeof chartAt> }[] = []
+  for (let i = 0; i < paneCount.value; i++) {
+    const chart = chartAt(i)
+    out.push({ key: symbolKey(app.panes[i].symbol), ref: app.panes[i].symbol, box: chart?.visibleBox() ?? null, chart })
   }
-  return { v: 1, layout: plain(app.layout), panes, active: activeIndex.value, sync: { ...app.sync }, drawings: draw }
+  return out
 }
 
-/** Позиция для записи: выбранная на графике, иначе — последняя на монете активного окна */
-export function scenePosition(): { ref: SymbolRef; pos?: TestPos } {
-  const pane = app.panes[activeIndex.value]
-  const sel = selection.value
-  const picked = sel ? chartAt(sel.pane)?.draw.selected() : undefined
-  const ref = picked && isPosition(picked.type) && sel ? app.panes[sel.pane].symbol : pane.symbol
-  const d = picked && isPosition(picked.type) && picked.pts.length >= 3 ? picked : latestPosition(drawings[symbolKey(ref)])
-  if (!d) return { ref: { ...ref } }
-  const pos: TestPos = { side: d.type as 'long' | 'short', entry: d.pts[0].p, target: d.pts[1].p, stop: d.pts[2].p, t: d.pts[0].t, t2: d.pts[1].t }
-  // итог — по свечам окна с самым мелким интервалом, где эта монета загружена дальше входа
-  const key = symbolKey(ref)
-  let chart: ReturnType<typeof chartAt>
-  for (let i = 0; i < paneCount.value; i++) {
-    const c = chartAt(i)
-    if (c && symbolKey(app.panes[i].symbol) === key && c.bars.length && c.bars[0].time <= pos.t && (!chart || c.tf.sec < chart.tf.sec)) chart = c
+/** Рисунки монеты, которые видны хотя бы в одном её окне */
+function visibleDrawings(key: string, list: Drawing[], all: ReturnType<typeof panes>): Drawing[] {
+  const boxes = all.filter((p) => p.key === key && p.box).map((p) => p.box!)
+  // окно ещё грузится — судить не по чему, берём всё
+  if (!boxes.length) return list
+  return list.filter((d) => boxes.some((b) => drawingVisible(d, b)))
+}
+
+/** Снимает сцену: раскладка, окна с их местом и масштабом и рисунки, которые видны на экране */
+export function captureScene(): Scene {
+  const all = panes()
+  const scenePanes: ScenePane[] = []
+  const draw: Record<string, Drawing[]> = {}
+  all.forEach((p, i) => {
+    scenePanes.push({ ...plain(app.panes[i]), view: p.chart?.currentView() ?? null })
+    if (draw[p.key] || !drawings[p.key]?.length) return
+    const seen = visibleDrawings(p.key, drawings[p.key], all)
+    if (seen.length) draw[p.key] = plain(seen)
+  })
+  return { v: 1, layout: plain(app.layout), panes: scenePanes, active: activeIndex.value, sync: { ...app.sync }, drawings: draw }
+}
+
+/**
+ * Позиции для записи: все, что видны на экране хотя бы частью, — от ранней к поздней. Итог каждой
+ * считается по свечам окна с самым мелким интервалом, где её монета загружена от входа.
+ */
+export function scenePositions(): TestPos[] {
+  const all = panes()
+  const out: TestPos[] = []
+  const done = new Set<string>()
+  for (const p of all) {
+    if (done.has(p.key)) continue
+    done.add(p.key)
+    for (const d of visibleDrawings(p.key, drawings[p.key] ?? [], all)) {
+      if (!isPosition(d.type) || d.pts.length < 3) continue
+      const pos: TestPos = { id: d.id, ref: { ...p.ref }, side: d.type as 'long' | 'short', entry: d.pts[0].p, target: d.pts[1].p, stop: d.pts[2].p, t: d.pts[0].t, t2: d.pts[1].t }
+      let chart: ReturnType<typeof chartAt>
+      for (const x of all) if (x.key === p.key && x.chart?.bars.length && x.chart.bars[0].time <= pos.t && (!chart || x.chart.tf.sec < chart.tf.sec)) chart = x.chart
+      if (chart) {
+        const st = evaluatePosition(d, chart.bars)
+        pos.status = st.status
+        pos.r = +st.r.toFixed(2)
+        pos.ft = st.fillTime
+        pos.xt = st.exitTime
+        pos.xp = st.exitPrice
+      }
+      out.push(pos)
+    }
   }
-  if (chart) {
-    const st = evaluatePosition(d, chart.bars)
-    pos.status = st.status
-    pos.r = +st.r.toFixed(2)
-  }
-  return { ref: { ...ref }, pos }
+  return out.sort((a, b) => a.t - b.t)
 }
 
 /** Миниатюра для списка журнала: снимок всех окон, уменьшенный до ширины w */

@@ -6,13 +6,16 @@ import { netOf } from '../core/types'
 import { fmtDateTime, fmtMoney, fmtPrice, fmtQty, fmtSpan } from '../lib/format'
 import { t } from '../lib/i18n'
 import { allCats, allExits, allTags, notes, setNote } from '../store/journal'
-import { accountOf, openTradeChart, pickAccounts, tradesOf, ui } from '../store/view'
+import { accountOf, openTradeChart, pickAccounts, tradesOf, ui, unit } from '../store/view'
+import { TESTS } from '../core/types'
 import TagEditor from './TagEditor.vue'
 
 /** Боковая карточка сделки: цифры, метки, заметка, переход на график tvx */
 // сделку могли открыть с любой доски — ищем среди всех счетов
 const trade = computed(() => (ui.open ? (tradesOf(pickAccounts([])).find((x) => x.id === ui.open) ?? null) : null))
 const account = computed(() => (trade.value ? accountOf(trade.value.acct) : undefined))
+/** сделка журнала тестов: позиция с сохранённого графика, результат в R */
+const isTest = computed(() => trade.value?.acct === TESTS)
 const note = computed(() => (trade.value ? notes[trade.value.id] : undefined))
 const tone = (v: number) => (v > 0 ? 'up' : v < 0 ? 'down' : '')
 
@@ -94,7 +97,7 @@ onBeforeUnmount(() => {
       <div class="dr-body scroll">
         <div class="dr-net">
           <div class="cap">{{ trade.close ? t('Результат сделки') : t('Зафиксировано к этому моменту') }}</div>
-          <div class="hero-num" :class="tone(netOf(trade))">{{ fmtMoney(netOf(trade)) }} <small>USD</small></div>
+          <div class="hero-num" :class="tone(netOf(trade))">{{ fmtMoney(netOf(trade)) }} <small>{{ unit() }}</small></div>
           <div class="muted dr-acct">
             <span class="tag" :class="account?.exchange">{{ EXCHANGES.find((x) => x.id === account?.exchange)?.name }}</span>
             {{ account?.label }}
@@ -103,9 +106,9 @@ onBeforeUnmount(() => {
 
         <p v-if="trade.partial" class="warn">{{ t('Начало этой сделки не попало в загруженную историю: цена входа неизвестна, результат неполный. В статистике она не учитывается.') }}</p>
 
-        <button class="btn primary dr-chart" @click="showChart"><Icon name="chart" :size="18" /> {{ t('Открыть на графике tvx') }}</button>
+        <button class="btn primary dr-chart" @click="showChart"><Icon name="chart" :size="18" /> {{ isTest ? t('Открыть сохранённый график') : t('Открыть на графике tvx') }}</button>
 
-        <section>
+        <section v-if="!isTest">
           <h4>{{ t('План: стоп и тейк') }}</h4>
           <div class="dr-plan">
             <label>
