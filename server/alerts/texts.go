@@ -13,6 +13,8 @@ var texts = map[string]map[string]string{
 	"ru": {
 		"up":             "🔔 %s: цена поднялась до %s (сейчас %s)",
 		"down":           "🔔 %s: цена опустилась до %s (сейчас %s)",
+		"above":          "🔔 %s: цена выше %s (сейчас %s)",
+		"below":          "🔔 %s: цена ниже %s (сейчас %s)",
 		"hist":           "⏱ Пересечение было в %s UTC — сервер или связь с биржей были недоступны.",
 		"linked":         "✅ Готово: оповещения из терминала будут приходить сюда, даже когда терминал закрыт.",
 		"link_bad":       "Ссылка устарела. Откройте в терминале вкладку «Оповещения» → Telegram и нажмите «Подключить» ещё раз.",
@@ -78,6 +80,8 @@ var texts = map[string]map[string]string{
 	"en": {
 		"up":             "🔔 %s: price rose to %s (now %s)",
 		"down":           "🔔 %s: price fell to %s (now %s)",
+		"above":          "🔔 %s: price is above %s (now %s)",
+		"below":          "🔔 %s: price is below %s (now %s)",
 		"hist":           "⏱ The cross happened at %s UTC while the server or the exchange connection was down.",
 		"linked":         "✅ Done: alerts from the terminal will arrive here even when the terminal is closed.",
 		"link_bad":       "This link has expired. In the terminal open Alerts → Telegram and press Connect again.",
@@ -227,8 +231,40 @@ func fmtPrice(v float64) string {
 	return intPart
 }
 
-func alertText(l string, a *Alert, last float64, histAt int64) string {
-	s := tr(l, a.Dir, title(l, a.SymKey), fmtPrice(a.Price), fmtNum(last))
+// condSign — знак условия в списке оповещений.
+func condSign(a *Alert) string {
+	switch a.Cond {
+	case "up":
+		return "↗"
+	case "down":
+		return "↘"
+	case "above":
+		return ">"
+	case "below":
+		return "<"
+	}
+	if a.Repeat {
+		return "⇅"
+	}
+	if a.Dir == "down" {
+		return "≤"
+	}
+	return "≥"
+}
+
+// alertText — сообщение о срабатывании (обычный текст, без разметки). dir — в какую сторону цена прошла уровень.
+func alertText(l string, a *Alert, dir string, last float64, histAt int64) string {
+	key := dir
+	if a.Cond == "above" || a.Cond == "below" {
+		key = a.Cond
+	}
+	s := tr(l, key, title(l, a.SymKey), fmtPrice(a.Price), fmtNum(last))
+	if a.Name != "" {
+		s += "\n" + a.Name
+	}
+	if a.Msg != "" {
+		s += "\n" + a.Msg
+	}
 	if histAt > 0 {
 		s += "\n" + tr(l, "hist", time.UnixMilli(histAt).UTC().Format("02.01 15:04"))
 	}

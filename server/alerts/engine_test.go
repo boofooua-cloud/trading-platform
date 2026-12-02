@@ -307,3 +307,97 @@ func TestFmt(t *testing.T) {
 		t.Errorf("fmtPrice: %q", got)
 	}
 }
+
+// Повторяющееся оповещение («каждый раз»): остаётся после срабатывания и срабатывает при каждом
+// пересечении, но не чаще раза в минуту.
+func TestRepeatCross(t *testing.T) {
+	r := newRig(t)
+	key := r.link(t, 7)
+	in := btc
+	in.Repeat = true
+	if res, _ := r.e.Sync(key, []InAlert{in}); res.Watching != 1 {
+		t.Fatalf("синхронизация: %+v", res)
+	}
+	start := r.now.UnixMilli() / minute * minute
+	tick := func(n int64, hi, lo, cl float64) {
+		r.now = time.UnixMilli(start + n*minute + 30_000)
+		r.e.OnTick(Tick{Key: btcKey, Start: start + n*minute, High: hi, Low: lo, Close: cl})
+	}
+	tick(1, 100500, 99000, 100400)
+	if len(r.bot.out) != 1 || !strings.Contains(r.bot.out[0].text, "поднялась до 100 000") {
+		t.Fatalf("первое пересечение: %+v", r.bot.out)
+	}
+	// та же свеча: её low уже «потрачен» — вниз не срабатывает, пока цена выше уровня
+	tick(1, 100500, 99000, 100300)
+	if len(r.bot.out) != 1 {
+		t.Fatalf("та же свеча не срабатывает второй раз: %+v", r.bot.out)
+	}
+	// обратное пересечение через две минуты
+	tick(3, 100300, 99800, 99900)
+	if len(r.bot.out) != 2 || !strings.Contains(r.bot.out[1].text, "опустилась до 100 000") {
+		t.Fatalf("обратное пересечение: %+v", r.bot.out)
+	}
+	// и снова вверх, но в ту же минуту — молча
+	r.e.OnTick(Tick{Key: btcKey, Start: start + 3*minute, High: 100300, Low: 99800, Close: 100100})
+	if len(r.bot.out) != 2 {
+		t.Fatalf("чаще раза в минуту не сообщает: %+v", r.bot.out)
+	}
+	// оповещение живо, терминал узнаёт о срабатывании и состоянии
+	res, _ := r.e.Sync(key, []InAlert{in})
+	if res.Watching != 1 || len(res.Fired) != 1 || !res.Fired[0].Repeat || res.Fired[0].Dir != "down" {
+		t.Fatalf("повторяющееся остаётся и возвращает состояние: %+v", res)
+	}
+	// терминал сработал сам на пересечении, которого сервер ещё не видел: состояния расходятся
+	r.now = r.now.Add(5 * time.Minute)
+	in.Dir, in.Triggered, in.Last = "up", r.now.UnixMilli()-500, 99990
+	r.e.Sync(key, []InAlert{in})
+	if len(r.bot.out) != 3 || !strings.Contains(r.bot.out[2].text, "опустилась до 100 000 (сейчас 99 990)") {
+		t.Fatalf("срабатывание из терминала: %+v", r.bot.out)
+	}
+	// тот же набор ещё раз — без повтора
+	r.e.Sync(key, []InAlert{in})
+	if len(r.bot.out) != 3 {
+		t.Fatalf("одно срабатывание — одно сообщение: %+v", r.bot.out)
+	}
+}
+
+func TestConditions(t *testing.T) {
+	r := newRig(t)
+	key := r.link(t, 7)
+	start := r.now.UnixMilli() / minute * minute
+	tick := func(n int64, hi, lo, cl float64) {
+		r.now = time.UnixMilli(start + n*minute + 30_000)
+		r.e.OnTick(Tick{Key: btcKey, Start: start + n*minute, High: hi, Low: lo, Close: cl})
+	}
+	// «пересечение вверх», когда цена уже выше уровня: сначала она должна вернуться под него
+	up := btc
+	up.Cond, up.Wait, up.Name, up.Msg = "up", true, "пробой", "смотреть объём"
+	above := btc
+	above.ID, above.Cond, above.Price = "a2", "above", 101000
+	gone := btc
+	gone.ID, gone.Expires = "a3", r.now.UnixMilli()+90_000
+	bad := btc
+	bad.ID, bad.Cond = "a4", "sideways"
+	res, _ := r.e.Sync(key, []InAlert{up, above, gone, bad})
+	if res.Watching != 3 || len(res.Rejected) != 1 || res.Rejected[0].ID != "a4" {
+		t.Fatalf("синхронизация: %+v", res)
+	}
+	tick(1, 100800, 100200, 100500)
+	if len(r.bot.out) != 0 {
+		t.Fatalf("цена выше уровня с самого начала — не пересечение: %+v", r.bot.out)
+	}
+	tick(2, 100500, 99500, 99800) // вернулась под уровень; срок третьего вышел
+	tick(3, 101500, 99800, 101200)
+	if len(r.bot.out) != 2 {
+		t.Fatalf("после возврата — пересечение вверх и «больше»: %+v", r.bot.out)
+	}
+	all := r.bot.out[0].text + "\n" + r.bot.out[1].text
+	for _, want := range []string{"поднялась до 100 000", "пробой\nсмотреть объём", "цена выше 101 000"} {
+		if !strings.Contains(all, want) {
+			t.Fatalf("нет «%s» в %q", want, all)
+		}
+	}
+	if s := r.e.Me(key); s.Alerts != 0 {
+		t.Fatalf("одноразовые сработали, срок третьего вышел: %+v", s)
+	}
+}

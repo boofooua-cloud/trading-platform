@@ -9,6 +9,8 @@ import NotifyDialog from './NotifyDialog.vue'
 import { errorText, notify, notifyOn, rejectText } from '../stores/notify'
 import {
   alerts,
+  alertDefaults,
+  isUnread,
   addAlert,
   removeAlert,
   rearmAlert,
@@ -73,13 +75,27 @@ async function allow() {
 
 // сначала непрочитанные сработавшие, затем ожидающие, затем прочитанные — каждые от новых к старым
 const sorted = computed(() => {
-  const rank = (a: PriceAlert) => (a.active ? 1 : a.read ? 2 : 0)
+  const rank = (a: PriceAlert) => (isUnread(a) ? 0 : a.active ? 1 : 2)
   return alerts.slice().sort((a, b) => rank(a) - rank(b) || (b.triggeredAt ?? b.createdAt) - (a.triggeredAt ?? a.createdAt))
 })
 const lastOf = (a: PriceAlert) => tickers[symbolKey(a.ref)]?.last ?? a.price
 function open(a: PriceAlert) {
-  if (!a.active) a.read = true
+  if (isUnread(a)) a.read = true
   setSymbol(a.ref)
+}
+/** Окно настроек: условие, срабатывание, срок, сообщение */
+function settings(a?: PriceAlert) {
+  app.alertEdit = a ? { id: a.id, ref: a.ref, price: a.price } : { ref: { ...symbol.value }, price: valid.value ? value.value : last.value }
+}
+const SIGNS: Record<string, string> = { cross: '⇅', up: '↗', down: '↘', above: '>', below: '<' }
+/** Знак условия: у пересечения в любую сторону — сторона, с которой цена подойдёт к уровню */
+const sign = (a: PriceAlert) => (a.cond ? SIGNS[a.cond] : a.dir === 'up' ? '≥' : '≤')
+function status(a: PriceAlert): string {
+  if (a.expired) return t('Срок вышел')
+  if (!a.active) return t('Сработало {time}', { time: a.triggeredAt ? time(a.triggeredAt) : '' })
+  const parts = [a.repeat && a.triggeredAt ? t('Ждёт · сработало {n} раз, последний — {time}', { n: a.count ?? 1, time: time(a.triggeredAt) }) : t('Ждёт')]
+  if (a.expiresAt) parts.push(t('до {time}', { time: time(a.expiresAt) }))
+  return parts.join(' · ')
 }
 function removeAll() {
   if (confirm(t('Удалить все оповещения ({n})?', { n: alerts.length }))) clearAllAlerts()
@@ -101,7 +117,11 @@ const time = (ms: number) => new Date(ms).toLocaleString(locale(), { day: '2-dig
       <div class="al-inputs">
         <input id="alert-price" ref="input" v-model="price" class="field" inputmode="decimal" autocomplete="off" :placeholder="t('Цена')" @input="touched = true" />
         <button class="btn primary" type="submit" :disabled="!valid">{{ t('Создать') }}</button>
+        <button class="btn" type="button" :title="t('Оповещение с настройками: условие, срок, сообщение')" :aria-label="t('Оповещение с настройками: условие, срок, сообщение')" @click="settings()"><Icon name="gear" :size="16" /></button>
       </div>
+      <label class="al-repeat" :title="t('Оповещение остаётся и срабатывает при каждом пересечении — не чаще раза в минуту.')">
+        <input v-model="alertDefaults.repeat" type="checkbox" />{{ t('Оставлять после срабатывания: при каждом пересечении') }}
+      </label>
       <p v-if="notifySupported && permission === 'default'" class="hint">
         <button type="button" class="link" @click="allow">{{ t('Разрешить уведомления') }}</button>{{ t(', чтобы получать их, когда вкладка в фоне.') }}
       </p>
@@ -144,20 +164,22 @@ const time = (ms: number) => new Date(ms).toLocaleString(locale(), { day: '2-dig
     </div>
 
     <div class="al-list scroll">
-      <div v-for="a in sorted" :key="a.id" class="al-row" :class="{ done: !a.active, unread: !a.active && !a.read }">
+      <div v-for="a in sorted" :key="a.id" class="al-row" :class="{ done: !a.active, unread: isUnread(a) }">
         <button class="al-main" :title="t('Открыть {symbol}', { symbol: a.ref.symbol })" @click="open(a)">
           <span>
-            <i v-if="!a.active && !a.read" class="new" :title="t('Не прочитано')" />
+            <i v-if="isUnread(a)" class="new" :title="t('Не прочитано')" />
             <b>{{ a.ref.symbol }}</b>
+            <Icon v-if="a.repeat" name="repeat" :size="13" class="muted" :title="t('Срабатывает каждый раз')" />
             <span class="tag" :class="a.ref.exchange">{{ EXCHANGE_NAMES[a.ref.exchange] }} · {{ MARKET_NAMES[a.ref.market] }}</span>
           </span>
-          <span :class="a.dir === 'up' ? 'up' : 'down'">{{ a.dir === 'up' ? '≥' : '≤' }} {{ fmt(a) }}</span>
+          <span :class="a.dir === 'up' ? 'up' : 'down'">{{ sign(a) }} {{ fmt(a) }}</span>
           <span class="muted status"
-            >{{ a.active ? t('Ждёт') : t('Сработало {time}', { time: a.triggeredAt ? time(a.triggeredAt) : '' }) }}
+            >{{ status(a) }}<template v-if="a.name || a.message"> · {{ [a.name, a.message].filter(Boolean).join(' — ') }}</template>
             <span v-if="a.active && notifyOn && notify.rejected[a.id]" class="down" :title="rejectText(notify.rejected[a.id])">· {{ t('уведомление не придёт') }}</span></span
           >
         </button>
-        <button v-if="!a.active && !a.read" class="btn sm" :title="t('Отметить прочитанным')" @click="a.read = true"><Icon name="check" :size="16" /></button>
+        <button v-if="isUnread(a)" class="btn sm" :title="t('Отметить прочитанным')" @click="a.read = true"><Icon name="check" :size="16" /></button>
+        <button class="btn sm" :title="t('Настройки оповещения')" :aria-label="t('Настройки оповещения')" @click="settings(a)"><Icon name="gear" :size="16" /></button>
         <button v-if="!a.active" class="btn sm" :title="t('Включить снова')" @click="rearmAlert(a, lastOf(a))"><Icon name="bell" :size="16" /></button>
         <button class="btn sm" :title="t('Удалить')" @click="removeAlert(a.id)"><Icon name="trash" :size="16" /></button>
       </div>
@@ -188,6 +210,14 @@ const time = (ms: number) => new Date(ms).toLocaleString(locale(), { day: '2-dig
 .al-inputs {
   display: flex;
   gap: 8px;
+}
+.al-repeat {
+  display: flex !important;
+  align-items: center;
+  gap: 7px;
+  margin: 8px 0 0 !important;
+  color: var(--text);
+  cursor: pointer;
 }
 .hint {
   margin: 8px 0 0;

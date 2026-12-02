@@ -7,7 +7,7 @@ import { TIPS, tipsFor } from '../journal/src/lib/tips'
 describe('подсказки дня журнала', () => {
   it('у каждой подсказки свой id, значок, короткий текст и перевод', () => {
     expect(new Set(TIPS.map((x) => x.id)).size).toBe(TIPS.length)
-    const tabs = ['board', 'trades', 'journal', 'risk', 'notes', 'accounts']
+    const tabs = ['board', 'trades', 'journal', 'risk', 'notes', 'tests', 'accounts']
     for (const x of TIPS) {
       expect(ICONS[x.icon], `значок ${x.icon} (${x.id})`).toBeTruthy()
       if (x.tab) expect(tabs, x.id).toContain(x.tab)
@@ -24,7 +24,7 @@ describe('подсказки дня журнала', () => {
   })
 
   it('о каждом разделе журнала есть подсказки', () => {
-    for (const tab of ['board', 'trades', 'journal', 'risk', 'notes', 'accounts']) expect(TIPS.some((x) => x.tab === tab), tab).toBe(true)
+    for (const tab of ['board', 'trades', 'journal', 'risk', 'notes', 'tests', 'accounts']) expect(TIPS.some((x) => x.tab === tab), tab).toBe(true)
   })
 
   it('подсказки для сенсорного экрана на компьютере не показываются; порядок — как в списке', () => {

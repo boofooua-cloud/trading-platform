@@ -1,4 +1,5 @@
 import { watch, type WatchSource } from 'vue'
+import { embedded } from './embed'
 
 const PREFIX = 'tvx:'
 
@@ -11,7 +12,8 @@ export function load<T>(key: string, fallback: T): T {
   }
 }
 
-let frozen = false
+// встроенный в журнал терминал только показывает: ничего не записывает
+let frozen = embedded
 
 /**
  * Запрещает дальнейшую запись: после импорта настроек с другого устройства страница

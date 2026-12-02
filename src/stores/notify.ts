@@ -4,6 +4,7 @@ import { onWake } from '../lib/wake'
 import { i18n, t } from '../lib/i18n'
 import { b64ToBytes, cleanServerUrl, firedToMark, outgoing, sameKey, type FiredIn } from '../lib/notify'
 import { alerts, markFired } from './alerts'
+import { embedded } from '../lib/embed'
 import { cloud } from './cloud'
 import { toast } from './app'
 
@@ -404,7 +405,7 @@ export async function syncNow(force = false): Promise<void> {
   try {
     const res = await api<{ fired: FiredIn[]; rejected: { id: string; error: string }[] }>('PUT', '/v1/alerts', { token, body: { alerts: list } })
     if (token !== notify.token) return
-    for (const m of firedToMark(alerts, list, res.fired ?? [])) markFired(m.alert, m.at, m.last)
+    for (const m of firedToMark(alerts, list, res.fired ?? [])) markFired(m.alert, m.at, m.last, m.state)
     notify.rejected = Object.fromEntries((res.rejected ?? []).map((r) => [r.id, r.error]))
     notify.error = ''
     notify.syncedAt = Date.now()
@@ -444,7 +445,7 @@ function flushOnHide() {
   void api('PUT', '/v1/alerts', { token: notify.token, body: { alerts: outgoing(alerts, Date.now()) }, keepalive: true }).catch(() => {})
 }
 
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && !embedded) {
   watch(alerts, () => schedule(), { deep: true })
   watch(notifyOn, (on) => on && schedule(500))
   watch(

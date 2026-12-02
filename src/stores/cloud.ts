@@ -1,5 +1,6 @@
 import { reactive, watch } from 'vue'
 import { load, save } from '../lib/storage'
+import { embedded } from '../lib/embed'
 import { onWake } from '../lib/wake'
 import { t } from '../lib/i18n'
 import type { Envelope, NostrEvent, SyncKeys } from '../lib/nostr'
@@ -31,7 +32,8 @@ const cleanRelays = (list: unknown): string[] =>
 
 export const cloud = reactive({
   /** код синхронизации; пусто — выключено */
-  code: saved.code && CODE.test(saved.code) ? saved.code : '',
+  // во встроенном в журнал окне синхронизация не запускается: оно только показывает
+  code: !embedded && saved.code && CODE.test(saved.code) ? saved.code : '',
   relays: cleanRelays(saved.relays).length ? cleanRelays(saved.relays) : DEFAULT_RELAYS.slice(),
   /** сколько ретрансляторов сейчас на связи */
   online: 0,

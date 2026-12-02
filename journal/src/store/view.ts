@@ -1,5 +1,7 @@
 import { computed, reactive } from 'vue'
 import { formatSetup } from '../../../src/lib/setup'
+import { encodeTrade, type TradeView } from '../../../src/lib/scene'
+import { netOf } from '../core/types'
 import { matchTrades, periodRange, previousRange, type Period, type PeriodId, type Range, type TradeFilter } from '../core/filters'
 import type { Ctx } from '../core/metrics'
 import { balanceBack } from '../core/risk'
@@ -8,10 +10,10 @@ import type { LabelCtx, WidgetDef } from '../lib/catalog'
 import { t } from '../lib/i18n'
 import type { Board } from './boards'
 import { settings } from './extras'
-import { marks, prefs, snapshots, state, trades, tzMin } from './journal'
+import { marks, notes, prefs, snapshots, state, trades, tzMin } from './journal'
 
 /** Что сейчас на экране: раздел, отбор сделок, открытая сделка */
-export type Tab = 'board' | 'trades' | 'journal' | 'risk' | 'notes' | 'accounts'
+export type Tab = 'board' | 'trades' | 'journal' | 'risk' | 'notes' | 'tests' | 'accounts'
 
 export const ui = reactive({
   tab: 'board' as Tab,
@@ -21,6 +23,8 @@ export const ui = reactive({
   open: '',
   syncOpen: false,
   syncCode: '',
+  /** график tvx, открытый в окне поверх журнала: сделка или запись журнала тестов */
+  chart: null as null | { title: string; hash: string; link: string },
   /** «сейчас» для границ периода; обновляется при возврате на вкладку */
   now: Date.now(),
 })
@@ -135,3 +139,27 @@ export function tvxLink(tr: Trade): string {
 
 /** Адрес самого tvx — журнал лежит в его подпапке */
 export const tvxHome = () => new URL('../', new URL('./', location.href)).href
+
+/** Сделка для графика: вход и выход — с биржи, стоп и тейк — из плана, записанного в карточке сделки */
+export function tradeView(tr: Trade): TradeView {
+  const n = notes[tr.id]
+  const v: TradeView = { symbol: tr.sym, exchange: accountOf(tr.acct)?.exchange ?? 'binance', side: tr.side > 0 ? 'long' : 'short', entry: tr.entry, open: tr.open }
+  if (tr.exit) v.exit = tr.exit
+  if (tr.close) {
+    v.close = tr.close
+    v.pnl = +netOf(tr).toFixed(2)
+  }
+  if (n?.sl) v.stop = n.sl
+  if (n?.tp) v.take = n.tp
+  return v
+}
+
+/** Открывает сделку на графике tvx в окне поверх журнала: вход, выход, стоп и тейк */
+export function openTradeChart(tr: Trade) {
+  ui.chart = { title: `${tr.sym} · ${tr.side > 0 ? 'Long' : 'Short'}`, hash: '#trade=' + encodeTrade(tradeView(tr)), link: tvxLink(tr) }
+}
+
+/** Открывает запись журнала тестов: графики встают так же, как при сохранении */
+export function openTestChart(id: string, title: string) {
+  ui.chart = { title, hash: '#test=' + id, link: tvxHome() + '#test=' + id }
+}

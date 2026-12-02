@@ -342,4 +342,8 @@ export default {
   'Перезапустить приложение': 'Restart the app',
   'Если установленное приложение ведёт себя странно, пункт «Перезапустить приложение» в меню «Ещё» загрузит его заново.':
     'If the installed app misbehaves, the Restart the app item in the More menu loads it again.',
+  'Оповещение при каждом пересечении': 'An alert on every crossing',
+  'У оповещения есть настройки: условие, срок, сообщение и «Каждый раз» — оно остаётся и срабатывает при каждом пересечении. Откройте их шестерёнкой.': 'An alert has settings: condition, expiration, message and Every time — it stays and fires on every crossing. Open them with the gear.',
+  'Журнал тестов': 'Test journal',
+  'Кнопка с колбой сохраняет графики как есть — раскладку, масштаб, уровни, позицию и тексты — в журнал тестов. Оттуда запись открывается так же.': 'The flask button saves the charts as they are — layout, scale, levels, position and texts — to the test journal. An entry opens from there the same way.',
 } satisfies Record<string, string>

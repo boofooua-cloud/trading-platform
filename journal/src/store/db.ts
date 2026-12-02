@@ -41,3 +41,7 @@ function run<T>(mode: IDBTransactionMode, body: (store: IDBObjectStore) => IDBRe
 export const kvGet = <T>(key: string): Promise<T | undefined> => run<T>('readonly', (s) => s.get(key))
 export const kvSet = (key: string, value: unknown) => run('readwrite', (s) => s.put(value, key))
 export const kvDel = (key: string) => run('readwrite', (s) => s.delete(key))
+
+/** Ключи, начинающиеся с prefix (записи журнала тестов лежат по одной на ключ) */
+export const kvKeys = (prefix: string): Promise<string[]> =>
+  run<IDBValidKey[]>('readonly', (s) => s.getAllKeys(IDBKeyRange.bound(prefix, prefix + '\uffff'))).then((list) => (list ?? []).filter((k): k is string => typeof k === 'string'))

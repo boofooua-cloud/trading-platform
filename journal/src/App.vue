@@ -5,11 +5,13 @@ import { load, save } from '../../src/lib/storage'
 import { onWake } from '../../src/lib/wake'
 import SyncDialog from './components/SyncDialog.vue'
 import TipCard from './components/TipCard.vue'
+import ChartModal from './components/ChartModal.vue'
 import TradeDrawer from './components/TradeDrawer.vue'
 import { i18n, t } from './lib/i18n'
 import { boards, initBoards } from './store/boards'
 import { startBridgeConfig } from './store/bridgeConfig'
 import { initExtras } from './store/extras'
+import { initTests } from './store/tests'
 import { pollCollector, refreshServer, startCollector } from './store/collector'
 import { init, pollNow, prefs, setDemo, refresh, state } from './store/journal'
 import { cloud, startSync } from './store/sync'
@@ -20,6 +22,7 @@ import Board from './views/Board.vue'
 import Journal from './views/Journal.vue'
 import Notes from './views/Notes.vue'
 import Risk from './views/Risk.vue'
+import Tests from './views/Tests.vue'
 import Trades from './views/Trades.vue'
 
 const TABS: { id: Tab; label: () => string; icon: string }[] = [
@@ -28,9 +31,10 @@ const TABS: { id: Tab; label: () => string; icon: string }[] = [
   { id: 'journal', label: () => t('Журнал'), icon: 'columns' },
   { id: 'risk', label: () => t('Риск'), icon: 'gauge' },
   { id: 'notes', label: () => t('Заметки'), icon: 'note' },
+  { id: 'tests', label: () => t('Тесты'), icon: 'flask' },
   { id: 'accounts', label: () => t('Счета'), icon: 'lock' },
 ]
-/** в нижней панели телефона — пять разделов; «Счета» там открываются значком в шапке */
+/** в нижней панели телефона — шесть разделов; «Счета» там открываются значком в шапке */
 const PHONE_TABS = TABS.filter((x) => x.id !== 'accounts')
 
 // ---------- тема: по умолчанию как в tvx, переключается отдельно ----------
@@ -89,7 +93,7 @@ onMounted(async () => {
   fromHash()
   window.addEventListener('hashchange', fromHash)
   // доски и настройки поднимаются до синхронизации: она сразу сверяет их с другими устройствами
-  await Promise.all([init(), initBoards(), initExtras()])
+  await Promise.all([init(), initBoards(), initExtras(), initTests()])
   startSync()
   startBridgeConfig()
   void startCollector()
@@ -105,7 +109,7 @@ onMounted(async () => {
 
 const empty = computed(() => state.ready && !state.accounts.length)
 /** разделы, которым нужны сделки: без счетов вместо них — приветствие */
-const dataTab = computed(() => ui.tab !== 'accounts' && ui.tab !== 'notes')
+const dataTab = computed(() => ui.tab !== 'accounts' && ui.tab !== 'notes' && ui.tab !== 'tests')
 const loaded = computed(() => state.ready && boards.loaded)
 </script>
 
@@ -166,6 +170,7 @@ const loaded = computed(() => state.ready && boards.loaded)
           <Journal v-else-if="ui.tab === 'journal'" />
           <Risk v-else-if="ui.tab === 'risk'" />
           <Notes v-else-if="ui.tab === 'notes'" />
+          <Tests v-else-if="ui.tab === 'tests'" />
           <Accounts v-else />
         </template>
       </div>
@@ -181,6 +186,7 @@ const loaded = computed(() => state.ready && boards.loaded)
       <TipCard v-if="tips.current" />
     </Transition>
     <TradeDrawer />
+    <ChartModal />
     <SyncDialog v-if="ui.syncOpen" />
   </div>
 </template>
@@ -360,7 +366,7 @@ const loaded = computed(() => state.ready && boards.loaded)
   .bottom {
     flex: none;
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(6, 1fr);
     border-top: 1px solid var(--border);
     background: var(--panel);
     padding-bottom: env(safe-area-inset-bottom);

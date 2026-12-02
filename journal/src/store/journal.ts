@@ -281,7 +281,10 @@ function cleanNote(raw: Partial<Note> & { o?: number }, open: number): (Note & {
   if (cat) n.cat = cat
   const out = String(raw.out ?? '').slice(0, 4000)
   if (out.trim()) n.out = out
-  return n.tags.length || n.text.trim() || n.exits || n.cat || n.out ? n : null
+  const price = (v: unknown) => (typeof v === 'number' && isFinite(v) && v > 0 ? v : undefined)
+  if (price(raw.sl)) n.sl = price(raw.sl)
+  if (price(raw.tp)) n.tp = price(raw.tp)
+  return n.tags.length || n.text.trim() || n.exits || n.cat || n.out || n.sl || n.tp ? n : null
 }
 
 export function setNote(trade: Trade, patch: Partial<Note>) {

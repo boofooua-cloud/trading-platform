@@ -317,6 +317,7 @@ loadStars()
     </div>
     <button v-if="!isPhone" class="btn" :title="t('Копировать снимок всех окон в буфер обмена (Alt+Shift+C)')" @click="copyAll()"><Icon name="copy" /></button>
     <button v-if="!isPhone" class="btn" :title="t('Поделиться: уровни, позиции, ссылка и QR-код')" @click="app.shareOpen = true"><Icon name="share" /></button>
+    <button v-if="!isPhone" class="btn" :class="{ on: !!app.testEntry }" :title="t('В журнал тестов: сохранить графики с уровнями и позицией')" :aria-label="t('В журнал тестов: сохранить графики с уровнями и позицией')" @click="app.testSaveOpen = true"><Icon name="flask" /></button>
     <button v-if="!isPhone" class="btn" :title="t('Обзор по монетам списков (Alt+D)')" @click="app.dashboardOpen = true"><Icon name="dashboard" /></button>
 
     <button

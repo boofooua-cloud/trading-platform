@@ -6,7 +6,7 @@ import { isDemo } from '../core/demo'
 import { accountDoc, packTrade, sortTrades, unpackTrade, weekOf } from '../core/pack'
 import type { Note, Trade } from '../core/types'
 import { importAccount, importNotes, importSnapshot, importWeek, notes, quarterOf, snapshots, state, trades } from './journal'
-import { USER_DOCS } from './userdocs'
+import { userDoc, userDocNames } from './userdocs'
 
 /**
  * Синхронизация журнала между устройствами — тем же способом, что в tvx: документы шифруются на
@@ -61,7 +61,7 @@ function docIds(): string[] {
     const acct = id.slice(0, id.indexOf(':'))
     if (!isDemo(acct)) ids.add(`n:${acct}:${quarterOf(n.o)}`)
   }
-  for (const [name, doc] of Object.entries(USER_DOCS)) if (doc.get() !== undefined) ids.add('u:' + name)
+  for (const name of userDocNames()) ids.add('u:' + name)
   for (const id of Object.keys(meta)) ids.add(id)
   return [...ids]
 }
@@ -74,7 +74,7 @@ function getDoc(id: string): unknown {
     const a = state.accounts.find((x) => x.id === acct && !x.demo)
     return a ? accountDoc(a) : undefined
   }
-  if (kind === 'u') return USER_DOCS[acct]?.get()
+  if (kind === 'u') return userDoc(acct)?.get()
   if (state.removed.includes(acct) || !state.accounts.some((a) => a.id === acct)) return undefined
   if (kind === 's') return snapshots[acct]
   if (kind === 't') {
@@ -94,7 +94,7 @@ function getDoc(id: string): unknown {
 function setDoc(id: string, v: unknown) {
   const [kind, acct, part] = id.split(':')
   if (!acct) return
-  if (kind === 'u') USER_DOCS[acct]?.set(v)
+  if (kind === 'u') userDoc(acct)?.set(v)
   else if (kind === 'a') importAccount(acct, v)
   else if (kind === 's') importSnapshot(acct, v)
   else if (kind === 't' && Array.isArray(v)) importWeek(acct, Number(part), v.map((x) => unpackTrade(acct, x)).filter((t): t is Trade => !!t))
