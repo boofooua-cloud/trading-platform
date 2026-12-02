@@ -14,6 +14,8 @@
   `combos` или вызовом `learn('id')`, чтобы тем, кто им уже пользуется, подсказка не показывалась.
   Подсказки покрывают все функции терминала: новая функция — новая подсказка; тест требует, чтобы каждое сочетание
   из справки по клавишам (`src/lib/hotkeys.ts`) было упомянуто хотя бы в одной. Сквозная проверка — `node scripts/e2e-tips.mjs`.
+  У журнала сделок свои подсказки по тем же правилам: `journal/src/lib/tips.ts`, `journal/src/store/tips.ts`,
+  `journal/src/components/TipCard.vue` (тест `tests/journal-tips.test.ts`); тексты там стоят прямо в `t('…')`.
 - **Журнал сделок** (`journal/`) и **расширение-мост** (`extension/`) — отдельные сборки в том же репозитории:
   `npm run build` собирает терминал, журнал (`dist/journal/`) и расширение в двух вариантах — для Chromium
   (`dist-extension/`) и Firefox (`dist-extension-firefox/`); архивы кладутся в `dist/journal/`. Историю с биржи

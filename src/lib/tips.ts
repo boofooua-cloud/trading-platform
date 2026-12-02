@@ -1008,12 +1008,12 @@ export interface TipProgress {
  * Подсказка на сегодня: первая по порядку, которую ещё не видели и приём из которой ещё не освоен.
  * Всё показано — undefined: по второму кругу сами ничего не показываем.
  */
-export function pickDaily(list: readonly Tip[], p: TipProgress): Tip | undefined {
+export function pickDaily<T extends { id: string }>(list: readonly T[], p: TipProgress): T | undefined {
   return list.find((t) => !p.seen.includes(t.id) && !p.learned.includes(t.id))
 }
 
 /** Соседняя подсказка при листании вручную — по кругу по всему списку устройства */
-export function neighbor(list: readonly Tip[], id: string | null, step: number): Tip | undefined {
+export function neighbor<T extends { id: string }>(list: readonly T[], id: string | null, step: number): T | undefined {
   if (!list.length) return undefined
   const i = list.findIndex((t) => t.id === id)
   if (i < 0) return list[0]

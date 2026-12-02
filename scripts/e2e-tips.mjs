@@ -4,6 +4,7 @@
 // - листание, «Показать в видео» (обучение открывается на нужной части), «Не показывать» и лампочка;
 // - приём, которым уже воспользовались, сам не показывается; на следующий день — новая подсказка;
 // - телефон: свои подсказки, вход — в меню «Ещё».
+// - журнал сделок: свои подсказки (на демо-данных), переход в раздел из карточки.
 // Часы страницы управляемые (page.clock), поэтому «завтра» наступает сразу.
 // --shots — снимки карточки в scripts/tutorial/out/tips (в git не попадают).
 import { spawn, spawnSync } from 'node:child_process'
@@ -42,11 +43,14 @@ const freePort = () =>
 const port = await freePort()
 const vite = spawn('npx', ['vite', '--port', String(port), '--strictPort', '--host', 'localhost'], { cwd: root, stdio: 'ignore' })
 const site = `http://localhost:${port}/`
+const jport = await freePort()
+const jvite = spawn('npx', ['vite', '--config', 'journal/vite.config.ts', '--port', String(jport), '--strictPort', '--host', 'localhost'], { cwd: root, stdio: 'ignore' })
+const jsite = `http://localhost:${jport}/`
 const DAY = 24 * 3600 * 1000
 let browser
 
 /** Страница с управляемыми часами; init — что лежит в хранилище до запуска */
-async function open(opts, init) {
+async function open(opts, init, url = site, ready = '.pane') {
   const ctx = await browser.newContext(opts)
   await routeMarket(ctx)
   await ctx.addInitScript(fakeStreams)
@@ -57,14 +61,15 @@ async function open(opts, init) {
     failed++
   })
   await page.clock.install({ time: new Date(2026, 11, 2, 10, 0) })
-  await page.goto(site)
-  await page.waitForSelector('.pane')
+  await page.goto(url)
+  await page.waitForSelector(ready)
   await sleep(1500)
   return { ctx, page }
 }
-const card = (page) => page.locator('.tip')
+const card = (page) => page.locator('.tip, .daytip')
 const titleOf = (page) => card(page).locator('h3').innerText()
 const shot = async (page, name) => shots && (await sleep(400), await page.screenshot({ path: join(out, name + '.png') }))
+const stored2 = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('tvx:j:tips') ?? '{}'))
 const stored = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('tvx:tips') ?? '{}'))
 
 try {
@@ -200,12 +205,65 @@ try {
     check(true, 'на телефоне карточка открывается из меню «Ещё»')
     await ctx.close()
   }
+
+  // ---------- журнал сделок ----------
+  {
+    for (let i = 0; i < 100; i++) {
+      if (await fetch(jsite).then((r) => r.ok).catch(() => false)) break
+      await sleep(200)
+    }
+    const { ctx, page } = await open({ viewport: { width: 1280, height: 850 } }, `localStorage.setItem('tvx:lang','ru')`, jsite, '.welcome')
+    await page.clock.runFor(9000)
+    check((await card(page).count()) === 0, 'журнал: без счетов подсказок нет')
+    await page.getByText('Посмотреть на демо-данных').click()
+    await page.waitForSelector('.bd-grid .wc')
+    await page.clock.runFor(30000)
+    check((await card(page).count()) === 0, 'журнал: в день знакомства подсказок нет')
+
+    await page.clock.setSystemTime(new Date(2026, 11, 3, 9, 0))
+    await page.reload()
+    await page.waitForSelector('.bd-grid .wc')
+    await sleep(1000)
+    await page.clock.runFor(9000)
+    await card(page).waitFor({ timeout: 5000 })
+    const first = await titleOf(page)
+    check(first === 'Карточка сделки', 'журнал: на следующий день — первая подсказка', first)
+    await shot(page, 'journal-ru')
+    await card(page).getByText('Открыть раздел «Сделки»').click()
+    await page.waitForSelector('.tr table')
+    check((await card(page).count()) === 1 && (await card(page).getByText('Открыть раздел').count()) === 0, 'журнал: карточка ведёт в нужный раздел и остаётся рядом')
+    await page.clock.runFor(60000)
+    check((await card(page).count()) === 1, 'журнал: после перехода карточка сама не уходит')
+    await page.locator('.tr tbody tr').first().click()
+    await sleep(400)
+    check((await stored2(page)).learned?.includes('trade-card'), 'журнал: открытая сделка отмечена как освоенный приём')
+    await page.keyboard.press('Escape')
+    await card(page).getByTitle('Следующая подсказка').click()
+    check((await titleOf(page)) === 'Причины входа и выхода', 'журнал: листание')
+    await card(page).getByText('Не показывать').click()
+    await card(page).waitFor({ state: 'detached' })
+    await page.getByTitle('Подсказка дня: приёмы работы с журналом').click()
+    await card(page).waitFor()
+    check((await card(page).getByText('Показывать каждый день').count()) === 1, 'журнал: лампочка в шапке работает и при выключенных')
+    // английский: переключатель языка в шапке
+    await page.getByRole('button', { name: 'Язык' }).click()
+    const text = await card(page).innerText()
+    check(!/[А-Яа-яЁё]/.test(text) && text.includes('Tip of the day'), 'журнал: английская карточка без кириллицы', text.replace(/\s+/g, ' ').slice(0, 120))
+    await shot(page, 'journal-en')
+    await page.setViewportSize({ width: 390, height: 780 })
+    await sleep(300)
+    const box = await card(page).boundingBox()
+    check(box.x >= 0 && box.x + box.width <= 390 && box.y + box.height <= 780 - 50, 'журнал: на телефоне карточка над нижней панелью', JSON.stringify(box))
+    await shot(page, 'journal-phone')
+    await ctx.close()
+  }
 } catch (e) {
   console.log('✗ сценарий прерван:', e.message)
   failed++
 } finally {
   await browser?.close()
   vite.kill()
+  jvite.kill()
 }
 console.log(failed ? `\nНе прошло: ${failed}` : '\nВсё прошло')
 process.exit(failed ? 1 : 0)
