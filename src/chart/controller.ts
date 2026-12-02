@@ -31,7 +31,7 @@ import { focusFraction } from '../lib/setup'
 import { onWake } from '../lib/wake'
 import { tzOffsetSec } from '../lib/timezone'
 import { dayStats } from '../stores/atr'
-import { clearView, getView, setView, viewKey, type ChartView } from '../stores/views'
+import { clearView, getView, setView, takeForcedView, viewKey, type ChartView } from '../stores/views'
 import { chartColors, withAlpha, type ChartColors } from './theme'
 import { DrawingsLayer, type Surface } from './drawings'
 import { countdownPrimitive } from './countdown'
@@ -166,7 +166,7 @@ export class ChartController {
   private legendRaf = 0
   private colors: ChartColors
   private alertLines: IPriceLine[] = []
-  private alertPrices: number[] = []
+  private alertPrices: { price: number; repeat?: boolean }[] = []
   private hasVolume = false
   /** когда поток свечей или запрос в последний раз принёс данные */
   private lastDataAt = 0
@@ -400,13 +400,55 @@ export class ChartController {
     }, 500)
   }
 
+  /** Вид графика сейчас — для сцены: место задаётся моментом в центре, а не «у текущей цены» */
+  currentView(): ChartView | null {
+    const ts = this.chart.timeScale()
+    const r = ts.getVisibleLogicalRange()
+    if (!r || !this.bars.length) return null
+    const scale = this.chart.priceScale('right', 0)
+    const range = scale.options().autoScale ? null : scale.getVisibleRange()
+    return {
+      spacing: ts.options().barSpacing,
+      realtime: false,
+      offset: ts.scrollPosition(),
+      center: this.logicalToTime((r.from + r.to) / 2),
+      price: range ? { from: range.from, to: range.to } : null,
+      at: Date.now(),
+    }
+  }
+
+  /** Что сейчас видно в области цены: границы по времени (с) и по цене; null — свечей нет */
+  visibleBox(): { t1: number; t2: number; p1: number; p2: number } | null {
+    const r = this.chart.timeScale().getVisibleLogicalRange()
+    if (!r || !this.bars.length) return null
+    const a = this.priceAt(0)
+    const b = this.priceAt(this.chart.paneSize(0).height)
+    if (a == null || b == null) return null
+    return { t1: this.logicalToTime(r.from), t2: this.logicalToTime(r.to), p1: Math.min(a, b), p2: Math.max(a, b) }
+  }
+
+  /** Ставит график в заданный вид; false — свечи ещё грузятся (вид применится после загрузки) */
+  showView(): boolean {
+    if (this.ui.loading || !this.bars.length || this.loadedKey !== symbolKey(this.pane.symbol)) return false
+    const v = takeForcedView(this.paneIndex)
+    if (v) {
+      this.autoScaleOn()
+      void this.restoreView(v)
+    }
+    return true
+  }
+
   private async restoreView(v: ChartView) {
     const token = this.token
     const ts = this.chart.timeScale()
     ts.applyOptions({ barSpacing: v.spacing })
     if (v.realtime) ts.scrollToPosition(v.offset, false)
     else await this.goToTime(v.center, v.spacing)
-    if (token !== this.token || !v.price) return
+    if (token !== this.token) return
+    if (!v.price) {
+      if (v.include?.length) this.includePrices(v.include, token)
+      return
+    }
     // если цена с тех пор ушла за сохранённый диапазон, оставляем автомасштаб — иначе её не будет видно
     const last = this.bars[this.bars.length - 1]?.close
     if (v.realtime && last !== undefined && (last < v.price.from || last > v.price.to)) return
@@ -416,6 +458,25 @@ export class ChartController {
       scale.setAutoScale(false)
       scale.setVisibleRange(v.price!)
     })
+  }
+
+  /** Расширяет шкалу цены так, чтобы на экране оказались и свечи, и заданные цены */
+  private includePrices(prices: number[], token: number) {
+    // автомасштаб подбирает диапазон по свечам на следующем кадре — расширяем уже его
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (token !== this.token || this.disposed) return
+        const scale = this.chart.priceScale('right', 0)
+        const r = scale.getVisibleRange()
+        if (!r) return
+        const lo = Math.min(r.from, ...prices)
+        const hi = Math.max(r.to, ...prices)
+        if (lo >= r.from && hi <= r.to) return
+        const pad = (hi - lo) * 0.06
+        scale.setAutoScale(false)
+        scale.setVisibleRange({ from: lo < r.from ? lo - pad : r.from, to: hi > r.to ? hi + pad : r.to })
+      }),
+    )
   }
 
   private onPointerIn = () => {
@@ -573,7 +634,10 @@ export class ChartController {
       this.ui.loading = false
       // просьба показать дату важнее запомненного вида; свой вид у каждой монеты — по настройке
       const saved = app.view.coinView ? getView(viewKey(symbolKey(symbol), this.tf.id)) : undefined
-      if (!this.applyDateFocus() && saved) this.restoreView(saved)
+      // вид, заданный записью журнала тестов или сделкой, важнее всего остального
+      const forced = takeForcedView(this.paneIndex)
+      if (forced) this.restoreView(forced)
+      else if (!this.applyDateFocus() && saved) this.restoreView(saved)
       if (!this.live) return
       this.offLive = adapter.subscribeKline(
         symbol.market,
@@ -1341,17 +1405,18 @@ export class ChartController {
     this.setChartType()
   }
 
-  setAlertLines(prices: number[]) {
+  setAlertLines(prices: { price: number; repeat?: boolean }[]) {
     this.alertPrices = prices
     for (const l of this.alertLines) this.main.removePriceLine(l)
-    this.alertLines = prices.map((price) =>
+    this.alertLines = prices.map(({ price, repeat }) =>
       this.main.createPriceLine({
         price,
         color: this.colors.alert,
         lineWidth: 1,
         lineStyle: LineStyle.Dashed,
         axisLabelVisible: true,
-        title: '🔔 ⇅',
+        // повторяющееся оповещение остаётся после срабатывания
+        title: repeat ? '🔔 ↻ ⇅' : '🔔 ⇅',
       }),
     )
   }

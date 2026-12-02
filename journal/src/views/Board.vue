@@ -15,7 +15,7 @@ import { TEMPLATES, widgetTitle, type WidgetDef } from '../lib/catalog'
 import { plural, t } from '../lib/i18n'
 import { activeBoard, addBoard, addWidget, boards, duplicateBoard, exportBoard, importBoard, moveWidget, removeBoard, removeWidget } from '../store/boards'
 import { prefs, state, tzMin } from '../store/journal'
-import { boardData, ui } from '../store/view'
+import { boardData, boardPeriod, listPeriod, setBoardPeriod, ui } from '../store/view'
 
 /**
  * Доска: сетка виджетов, которую собирают под себя. В режиме настройки виджеты переставляются
@@ -169,14 +169,14 @@ const accountOn = (id: string) => !board.value.accounts.length || board.value.ac
 // ---------- переходы в список сделок ----------
 
 function openDay(day: number) {
-  prefs.range = { id: 'custom', from: dayStartMs(day, tzMin), to: dayStartMs(day + 1, tzMin) - 1 }
+  listPeriod.value = { id: 'custom', from: dayStartMs(day, tzMin), to: dayStartMs(day + 1, tzMin) - 1 }
   prefs.accounts = [...board.value.accounts]
   ui.filter = { ...board.value.filter }
   ui.tab = 'trades'
 }
 function openFiltered(patch: Record<string, unknown>) {
   const { accounts, ...rest } = patch as TradeFilter
-  prefs.range = { ...board.value.period }
+  listPeriod.value = { ...boardPeriod(board.value) }
   prefs.accounts = accounts ?? [...board.value.accounts]
   ui.filter = { ...board.value.filter, ...rest }
   ui.tab = 'trades'
@@ -204,7 +204,7 @@ function openFiltered(patch: Record<string, unknown>) {
         </template>
       </Popover>
 
-      <PeriodPicker v-model="board.period" />
+      <PeriodPicker :model-value="boardPeriod(board)" @update:model-value="setBoardPeriod(board, $event)" />
 
       <button class="btn bordered" :class="{ active: filterN }" @click="filterOpen = true">
         <Icon name="filter" :size="16" /> {{ filterN ? plural(filterN, ['условие', 'условия', 'условий'], ['filter', 'filters']) : t('Фильтры') }}

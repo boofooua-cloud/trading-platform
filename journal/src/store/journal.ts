@@ -70,6 +70,10 @@ export const prefs = reactive({
   /** глубина истории отдельных счетов (выбрана на вкладке «Счета» или взята общая при подключении) */
   depths: {} as Record<string, number>,
   demo: false,
+  /** открыт журнал тестов: вместо сделок с биржи — позиции с сохранённых графиков, результат в R */
+  tests: false,
+  /** период списка сделок в журнале тестов (у него свой: тесты делают на давней истории) */
+  testRange: { id: 'all' } as Period,
   ...load<object>('j:prefs', {}),
 })
 watch(prefs, () => save('j:prefs', prefs), { deep: true })
@@ -288,7 +292,10 @@ function cleanNote(raw: Partial<Note> & { o?: number }, open: number): (Note & {
   if (cat) n.cat = cat
   const out = String(raw.out ?? '').slice(0, 4000)
   if (out.trim()) n.out = out
-  return n.tags.length || n.text.trim() || n.exits || n.cat || n.out ? n : null
+  const price = (v: unknown) => (typeof v === 'number' && isFinite(v) && v > 0 ? v : undefined)
+  if (price(raw.sl)) n.sl = price(raw.sl)
+  if (price(raw.tp)) n.tp = price(raw.tp)
+  return n.tags.length || n.text.trim() || n.exits || n.cat || n.out || n.sl || n.tp ? n : null
 }
 
 export function setNote(trade: Trade, patch: Partial<Note>) {

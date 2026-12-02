@@ -2,6 +2,7 @@ import { reactive, computed, ref, watch } from 'vue'
 import { isTimeZone, LOCAL_TZ } from '../lib/timezone'
 import type { ExchangeId, MarketId, SymbolRef } from '../types'
 import { load, persist } from '../lib/storage'
+import { embedded } from '../lib/embed'
 import { indicatorDef, type IndicatorInstance } from '../lib/indicators'
 import { DEFAULT_FAVORITE_TFS, getTf, isTf, TIMEFRAMES } from '../lib/timeframes'
 
@@ -136,7 +137,7 @@ function defaultPane(i: number): PaneState {
 }
 
 /** Приводит сохранённую панель к актуальной схеме (на случай старых/битых данных) */
-function sanitizePane(raw: Partial<PaneState> | undefined, i: number): PaneState {
+export function sanitizePane(raw: Partial<PaneState> | undefined, i: number): PaneState {
   const d = defaultPane(i)
   if (!raw || typeof raw !== 'object') return d
   const s = raw.symbol
@@ -273,7 +274,7 @@ const saved = load<Saved>('app', {})
 /** Самый первый запуск: настроек ещё нет — показываем онбординг (язык, тема, пояс, биржа) */
 const firstRun = (() => {
   try {
-    return !localStorage.getItem('tvx:app') && !localStorage.getItem('tvx:onboarded')
+    return !embedded && !localStorage.getItem('tvx:app') && !localStorage.getItem('tvx:onboarded')
   } catch {
     return false
   }
@@ -301,7 +302,8 @@ export const app = reactive({
   panes: Array.from({ length: MAX_PANES }, (_, i) => sanitizePane(saved.panes?.[i], i)),
   active: Math.min(MAX_PANES - 1, Math.max(0, saved.active ?? 0)),
   panel: (PANELS.includes(saved.panel as PanelId) ? saved.panel : 'screener') as PanelId,
-  panelOpen: saved.panelOpen ?? true,
+  // во встроенном окне (график внутри журнала) всё место — графикам
+  panelOpen: embedded ? false : (saved.panelOpen ?? true),
   /** ширина боковой панели, px; 0 — стандартная */
   panelWidth: typeof saved.panelWidth === 'number' && saved.panelWidth >= 220 ? Math.min(900, saved.panelWidth) : 0,
   magnet: (saved.magnet === 'off' || saved.magnet === 'weak' || saved.magnet === 'strong' ? saved.magnet : saved.magnet === false ? 'off' : 'weak') as MagnetMode,
@@ -371,6 +373,12 @@ export const app = reactive({
   gotoAll: true,
   /** счётчик запросов «поставить курсор в поле цены оповещения» (Alt+A) */
   alertFocus: 0,
+  /** окно настроек оповещения: правка существующего (id) или новое на цене price */
+  alertEdit: null as null | { id?: string; ref: SymbolRef; price: number },
+  /** окно «В журнал тестов» */
+  testSaveOpen: false,
+  /** запись журнала тестов, открытая на графике: её можно обновить, а не создавать новую */
+  testEntry: null as null | { id: string; title: string },
   /** окно ввода текста: новый текст в точке pt либо правка рисунка id */
   textEdit: null as null | { pane: number; id: string | null; pt: { t: number; p: number } | null; text: string; ind?: string },
   tradeTextOpen: false,
@@ -457,7 +465,7 @@ export const paneCount = computed(() => layoutCount(app.layout))
 export const activeIndex = computed(() => Math.min(app.active, paneCount.value - 1))
 export const activePane = computed(() => app.panes[activeIndex.value])
 export const modalOpen = computed(
-  () => !!(app.search || app.indicatorsOpen || app.indSettings || app.intervalInput || app.hotkeysOpen || app.gotoOpen || app.textEdit || app.tradeTextOpen || app.shareOpen || app.listShareOpen || app.dashboardOpen || app.screenerFilterOpen || app.syncOpen || app.tutorialOpen || app.donateOpen || app.onboardingOpen || app.colorsOpen || app.viewOpen || app.transfer),
+  () => !!(app.search || app.indicatorsOpen || app.indSettings || app.intervalInput || app.hotkeysOpen || app.gotoOpen || app.textEdit || app.tradeTextOpen || app.alertEdit || app.testSaveOpen || app.shareOpen || app.listShareOpen || app.dashboardOpen || app.screenerFilterOpen || app.syncOpen || app.tutorialOpen || app.donateOpen || app.onboardingOpen || app.colorsOpen || app.viewOpen || app.transfer),
 )
 
 // ---------- действия ----------

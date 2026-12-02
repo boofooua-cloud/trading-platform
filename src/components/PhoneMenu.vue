@@ -90,6 +90,7 @@ loadStars()
         <button class="menu-item" @click="toList(), close()"><Icon name="star" :size="16" />{{ t('В список «{list}»', { list: activeList.name }) }}</button>
         <button class="menu-item" @click="(app.gotoOpen = true), close()"><Icon name="skip" :size="16" />{{ t('Перейти к дате') }}</button>
         <button class="menu-item" @click="(app.shareOpen = true), close()"><Icon name="share" :size="16" />{{ t('Поделиться…') }}</button>
+        <button class="menu-item" @click="(app.testSaveOpen = true), close()"><Icon name="flask" :size="16" />{{ t('В журнал тестов…') }}</button>
         <button class="menu-item" @click="(paneCount > 1 && app.phoneStack ? snapshotAll() : chartAt(activeIndex)?.screenshot()), close()">
           <Icon name="camera" :size="16" />{{ t('Снимок графика') }}
         </button>

@@ -14,6 +14,8 @@ export interface Board {
   id: string
   name: string
   period: Period
+  /** период этой доски в журнале тестов; нет — всё время */
+  testPeriod?: Period
   /** пусто — все счета */
   accounts: string[]
   filter: TradeFilter
@@ -110,6 +112,7 @@ export function cleanBoard(raw: unknown): Board | null {
     id: str(b.id, 40) || newId(),
     name: str(b.name, 60).trim() || 'Board',
     period: cleanPeriod(b.period),
+    ...(b.testPeriod ? { testPeriod: cleanPeriod(b.testPeriod) } : {}),
     accounts: strs(b.accounts) ?? [],
     filter,
     widgets: b.widgets.slice(0, 60).map(cleanWidget).filter((w): w is WidgetDef => !!w),
