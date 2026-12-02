@@ -158,4 +158,188 @@ export default {
   'Терминал как приложение': 'The terminal as an app',
   'Добавьте терминал на главный экран через меню браузера — он будет запускаться как обычное приложение, без адресной строки.':
     'Add the terminal to the home screen from the browser menu, and it will launch like a regular app, without the address bar.',
+
+  'Отменить и вернуть': 'Undo and redo',
+  'Ctrl+Z отменяет последнее действие с рисунками, Ctrl+Y возвращает его. Удалили не тот уровень — он вернётся.':
+    'Ctrl+Z undoes the last action with drawings and Ctrl+Y brings it back. Deleted the wrong level? It comes back.',
+  'Инструменты с клавиатуры': 'Tools from the keyboard',
+  'Alt+T — линия тренда, Alt+J — горизонтальный луч, Alt+V — вертикальная линия, Alt+F — уровни Фибоначчи, Alt+C — перекрестие, Alt+Shift+R — прямоугольник.':
+    'Alt+T is the trend line, Alt+J the horizontal ray, Alt+V the vertical line, Alt+F the Fibonacci levels, Alt+C the cross, and Alt+Shift+R the rectangle.',
+  'График с клавиатуры': 'The chart from the keyboard',
+  'Стрелки ← и → сдвигают график на свечу, с Ctrl — на двадцать. Клавиши + и − меняют масштаб, то же делают Ctrl+↑ и Ctrl+↓.':
+    'The ← and → arrows move the chart by one bar, with Ctrl by twenty. The + and − keys zoom, and so do Ctrl+↑ and Ctrl+↓.',
+  'Вернуть обычный масштаб': 'Back to the normal scale',
+  'Alt+R или кнопка «авто» в углу графика сбрасывают масштаб после того, как вы растянули или сдвинули график.':
+    'Alt+R or the “auto” button in the corner of the chart resets the scale after you have stretched or moved the chart.',
+  'Правая кнопка по графику': 'Right-click the chart',
+  'В меню по правой кнопке — линия ровно на цене под курсором, оповещение на ней, сброс масштаба и удаление всех рисунков.':
+    'The right-click menu has a line exactly at the price under the cursor, an alert at it, scale reset and removal of all drawings.',
+  'Удалить рисунок': 'Delete a drawing',
+  'Выбранный рисунок удаляется клавишей Delete. Корзина на панели инструментов убирает все рисунки монеты разом; ошиблись — Ctrl+Z.':
+    'The Delete key removes the selected drawing. The trash button on the toolbar removes all drawings of the symbol at once; if that was a mistake, press Ctrl+Z.',
+  'Копировать и вставить рисунок': 'Copy and paste a drawing',
+  'Ctrl+C запоминает выбранный рисунок, Ctrl+V вставляет его копию на активный график.':
+    'Ctrl+C remembers the selected drawing, and Ctrl+V pastes its copy onto the active chart.',
+  'Esc — отмена': 'Esc cancels',
+  'Esc бросает начатый рисунок и возвращает курсор, убирает линейку, а если окно развёрнуто — возвращает раскладку.':
+    'Esc drops the drawing you started and brings back the cursor, removes the ruler, and if a window is maximized, restores the layout.',
+  'Переход между окнами': 'Moving between windows',
+  'Tab делает активным следующее окно раскладки, Shift+Tab — предыдущее. К активному окну относятся интервал, инструменты и снимок.':
+    'Tab makes the next window of the layout active, Shift+Tab the previous one. The interval, tools and snapshot apply to the active window.',
+  'Во весь экран': 'Full screen',
+  'Shift+F разворачивает терминал на весь экран и тем же сочетанием возвращает окно браузера.':
+    'Shift+F takes the terminal full screen, and the same keys bring the browser window back.',
+  'Индикаторы одной клавишей': 'Indicators with one key',
+  'Косая черта открывает индикаторы: объём, средние, Боллинджер, VWAP, RSI, MACD, стохастик, ATR, а для фьючерсов — дельта объёма и открытый интерес.':
+    'The slash key opens indicators: volume, moving averages, Bollinger, VWAP, RSI, MACD, stochastic, ATR, and for futures, volume delta and open interest.',
+  'Оповещение с клавиатуры': 'An alert from the keyboard',
+  'Alt+A открывает вкладку оповещений и ставит курсор в поле цены — остаётся вписать цену и создать оповещение.':
+    'Alt+A opens the alerts tab and puts the cursor into the price field. Just type the price and create the alert.',
+  'Снимок файлом': 'A snapshot as a file',
+  'Alt+Shift+S сохраняет все окна одной картинкой, Alt+S — только активное окно. Те же действия — под кнопкой с камерой.':
+    'Alt+Shift+S saves all windows as one picture, Alt+S only the active window. The camera button does the same.',
+  'До восьми графиков': 'Up to eight charts',
+  'Кнопка раскладки делит экран на окна — до восьми. Есть готовые варианты и своя сетка: рядами или колонками.':
+    'The layout button splits the screen into windows, up to eight. There are presets and your own grid, by rows or by columns.',
+  'Размер окон': 'Window sizes',
+  'Границы между окнами графиков перетаскиваются. Двойной щелчок по границе делит место поровну.':
+    'The borders between chart windows can be dragged. Double-click a border to split the space equally.',
+  'Окна работают вместе': 'Windows work together',
+  'В меню раскладки включается синхронизация окон: общая монета, интервал, перекрестие и время. Перекрестие в одном окне показывает то же место в остальных.':
+    'The layout menu turns on window sync: shared symbol, interval, crosshair and time. The crosshair in one window shows the same spot in the others.',
+  'Шаблон с монетами или без': 'A template with or without symbols',
+  'Сохраняя шаблон, можно запомнить и монеты окон. Без монет шаблон применится к той, что открыта сейчас.':
+    'When saving a template you can remember the symbols of the windows too. Without symbols, the template applies to the one open now.',
+  'Вид графика': 'Chart type',
+  'Бары, свечи, пустые свечи, Хейкен Аши, линия и область — в меню вида графика. Там же тонкие бары и линия текущей цены.':
+    'Bars, candles, hollow candles, Heikin Ashi, line and area are in the chart type menu. Thin bars and the current price line are there too.',
+  'Крупнее шрифт, шире поля': 'Bigger font, wider margins',
+  'В окне «Вид» под шестерёнкой задаются шрифт шкал и легенды, а ещё поля графика: отступы сверху, снизу и справа от последней свечи.':
+    'The View window under the gear sets the font of the scales and legend, and the chart margins: top, bottom and to the right of the last bar.',
+  'Сколько до закрытия свечи': 'Time to the bar close',
+  'Под последней ценой на шкале идёт таймер до закрытия свечи. Он выключается в окне «Вид».':
+    'Under the last price on the scale there is a countdown to the bar close. You can turn it off in the View window.',
+  'Часовой пояс графика': 'Chart time zone',
+  'Кнопка в правом нижнем углу графика меняет часовой пояс внутридневных графиков. Дневные показывают даты биржи.':
+    'The button in the bottom right corner of the chart changes the time zone of intraday charts. Daily charts show exchange dates.',
+  'Свои цвета': 'Your own colors',
+  'Цвета свечей, фона, сетки и текста настраиваются под шестерёнкой — отдельно для светлой и тёмной темы.':
+    'Candle, background, grid and text colors are set under the gear, separately for the light and dark themes.',
+  'Тема и язык': 'Theme and language',
+  'Под шестерёнкой — светлая и тёмная тема или как в системе, а ещё язык интерфейса: он переключается сразу, без перезагрузки.':
+    'Under the gear you will find the light and dark themes or the system one, and the interface language, which switches at once, without reloading.',
+  'Три режима магнита': 'Three magnet modes',
+  'Слабый магнит притягивает точку только рядом с ценой свечи, сильный — всегда к ближайшей. Режим выбирается в меню кнопки с магнитом.':
+    'The weak magnet snaps a point only near a candle price, the strong one always to the nearest. Pick the mode in the menu of the magnet button.',
+  'Текст на графике': 'Text on the chart',
+  'Инструмент «Текст»: щёлкните по графику и введите надпись. У неё есть размер, цвет и подложка, а закреплённый текст не уезжает при прокрутке.':
+    'The Text tool: click the chart and type a label. It has a size, a color and a background, and pinned text does not move when you scroll.',
+  'Ctrl+Enter сохраняет надпись': 'Ctrl+Enter saves the label',
+  'В окне текста Ctrl+Enter сохраняет надпись — не нужно тянуться к кнопке. Пустой текст удаляет её.':
+    'In the text window Ctrl+Enter saves the label, with no need to reach for the button. An empty text deletes it.',
+  'Подпись к линии': 'A label on a line',
+  'На панели линии есть поле «Подпись»: напишите, что это за уровень, и текст появится прямо на линии.':
+    'The line bar has a Label field: write what this level is, and the text appears right on the line.',
+  'Свой стиль по умолчанию': 'Your own default style',
+  'Настроили цвет, толщину и видимость линии — сделайте их стилем по умолчанию кнопкой на её панели: новые рисунки этим инструментом будут такими же.':
+    'Once the color, width and visibility of a line are set, make them the default with the button on its bar: new drawings with this tool will look the same.',
+  'Лонг и шорт на графике': 'Long and short on the chart',
+  'Выберите инструмент позиции и щёлкните по цене входа: стоп встанет сам — в 10% дневного ATR, цель — по соотношению R/R.':
+    'Pick a position tool and click the entry price: the stop sets itself at 10% of the daily ATR, and the target by the R/R ratio.',
+  'Поле R/R': 'The R/R field',
+  'Впишите в поле R/R на панели позиции нужное соотношение — цель переставится. Новые позиции получат это же значение.':
+    'Type the ratio you need into the R/R field on the position bar and the target moves. New positions will get the same value.',
+  'Результат сделки в R': 'Trade result in R',
+  'Подпись позиции показывает, как идёт сделка, в единицах риска: ждёт входа, идёт, закрыта по стопу или по тейку.':
+    'The position label shows how the trade is going in units of risk: waiting for entry, running, closed at the stop or at the target.',
+  'Вставить текстом': 'Paste as text',
+  'Кнопка вставки на панели рисования читает буфер сама. Если браузер не дал — откроется окно «Вставить текстом», куда сделку или сетапы можно вставить вручную.':
+    'The paste button on the drawing toolbar reads the clipboard itself. If the browser refuses, the Paste as text window opens, where you can paste a trade or setups by hand.',
+  'Сетап прямо в адресе': 'A setup right in the address',
+  'Строку сетапа можно дописать к адресу терминала после решётки: «…/#TAOUSDT Long 312,5». По такой ссылке монета и уровень откроются сами.':
+    'You can append a setup line to the terminal address after the hash: “…/#TAOUSDT Long 312.5”. Such a link opens the symbol and the level by itself.',
+  'Биржа для вставленных монет': 'Exchange for pasted symbols',
+  'Если в строке или ссылке биржа не указана, монета откроется на бирже и рынке по умолчанию. Они задаются под шестерёнкой.':
+    'If a line or link does not name the exchange, the symbol opens on the default exchange and market. Set them under the gear.',
+  'Поделиться местом на графике': 'Share a spot on the chart',
+  'Если график отмотан назад, ссылка «Поделиться» запомнит дату: получатель увидит то же место.':
+    'If the chart is scrolled back, the Share link remembers the date, and the recipient sees the same spot.',
+  'Условия отбора': 'Screener conditions',
+  'Воронка в отборе задаёт биржу, рынок, оборот и изменение за сутки. Там же выбор: только криптовалюты, только акции и TradFi или всё вместе.':
+    'The funnel in the screener sets the exchange, market, daily turnover and price change. It also picks crypto only, stocks and TradFi only, or everything.',
+  'Столбцы и сортировка': 'Columns and sorting',
+  'Кнопка столбцов выбирает, что показывать в отборе и в списках. В отборе щелчок по заголовку столбца сортирует по нему.':
+    'The columns button picks what to show in the screener and in the lists. In the screener, click a column header to sort by it.',
+  'Лонг или шорт у монеты': 'Long or short for a symbol',
+  'Значок слева от названия монеты — её направление. Нажимайте по кругу: нет → лонг → шорт.':
+    'The mark to the left of a symbol name is its direction. Click to cycle: none → long → short.',
+  'В каких списках монета': 'Which lists a symbol is in',
+  'Точка справа от монеты в отборе показывает, в каких она списках, и добавляет её в любой из них.':
+    'The dot to the right of a symbol in the screener shows which lists it is in and adds it to any of them.',
+  'Списки одним потоком': 'Lists in one stream',
+  'На вкладке «Список» все списки идут подряд. Нажатие на название сворачивает список, а цветная метка помогает их различать.':
+    'On the List tab all lists go one after another. Click a name to collapse the list, and the color tag helps tell them apart.',
+  'Перетащите монету или список': 'Drag a symbol or a list',
+  'Монеты и целые списки перетаскиваются мышью — расставьте их в удобном порядке.':
+    'Symbols and whole lists can be dragged with the mouse, so arrange them in the order you like.',
+  'Только лонги или только шорты': 'Longs only or shorts only',
+  'Переключатель над списками оставляет монеты одного направления.':
+    'The switch above the lists keeps only the symbols of one direction.',
+  'Текущий список': 'The current list',
+  'Звёздочка у списка делает его текущим: в него попадают монеты, добавленные с графика и вставленные строками.':
+    'The star makes a list the current one: symbols added from the chart and pasted as lines go there.',
+  'Столбец «Итог»': 'The Result column',
+  'В списке столбец «Итог» показывает, как далеко цена от ближайшего уровня в долях дневного ATR, а если на графике есть позиция — её результат.':
+    'In a list, the Result column shows how far the price is from the nearest level in fractions of the daily ATR, or the result of the position if the chart has one.',
+  'Дневной ATR в легенде': 'Daily ATR in the legend',
+  'В легенде графика — дневной ATR: среднее пяти прошлых дневных свечей, сколько его пройдено сегодня и размер стопа в 10% ATR.':
+    'The chart legend shows the daily ATR: the average of the five previous daily bars, how much of it is used today, and a stop of 10% of the ATR.',
+  'Таблица ATR': 'The ATR table',
+  'Кнопка «ATR» на младших интервалах открывает таблицу: стоп, тейк, люфт и границы, до которых цена может дойти за день.':
+    'On lower intervals the ATR button opens a table: stop, target, slippage and the bounds the price can reach within the day.',
+  'Настройки индикатора — в легенде': 'Indicator settings in the legend',
+  'У названия индикатора в легенде — его параметры и цвета, а ещё кнопки «скрыть» и «удалить». Все индикаторы окна сворачиваются одной кнопкой.':
+    'Next to an indicator name in the legend are its parameters and colors, plus the hide and remove buttons. All indicators of a window collapse with one button.',
+  'Монета из легенды': 'The symbol in the legend',
+  'Нажатие на название монеты в легенде окна открывает поиск, а значок рядом показывает, в каких списках эта монета.':
+    'Click the symbol name in a window legend to open search, and the mark next to it shows which lists the symbol is in.',
+  'Убрать оповещение': 'Remove an alert',
+  'Наведите на линию оповещения — появится крестик. Ещё его можно удалить правой кнопкой по линии или на вкладке оповещений.':
+    'Hover over an alert line and a cross appears. You can also delete it with a right click on the line or on the alerts tab.',
+  'Сработавшее — включить снова': 'Turn a triggered alert back on',
+  'На вкладке оповещений сработавшее оповещение включается заново одной кнопкой, а непрочитанные считаются на колокольчике.':
+    'On the alerts tab a triggered alert is turned on again with one button, and unread ones are counted on the bell.',
+  'Свой чеклист': 'Your own checklist',
+  'Под шестерёнкой чеклиста настраиваются блоки: вопросы, варианты ответов и условия показа. Текст чеклиста копируется одной кнопкой.':
+    'Under the checklist gear you set up the blocks: questions, answer options and display conditions. The checklist text is copied with one button.',
+  'Разовый перенос': 'One-time transfer',
+  'Без постоянной синхронизации данные переносятся ссылкой, QR-кодом или файлом. На втором устройстве выберите «Объединить» или «Заменить всё».':
+    'Without constant sync, data is moved with a link, a QR code or a file. On the second device choose Merge or Replace all.',
+  'Свои ретрансляторы': 'Your own relays',
+  'В окне синхронизации можно задать свой список ретрансляторов — по одному в строке.':
+    'In the sync window you can set your own list of relays, one per line.',
+  'Журнал сделок': 'Trade journal',
+  'В журнале — статистика по вашим сделкам на бирже. Он открывается с верхней панели, а на телефоне — из меню «Ещё».':
+    'The journal holds statistics on your exchange trades. Open it from the top bar, or from the More menu on a phone.',
+  'Рисование на телефоне': 'Drawing on a phone',
+  'Карандаш на верхней панели открывает инструменты рисования — полосой под графиком.':
+    'The pencil on the top bar opens the drawing tools as a strip under the chart.',
+  'Разделы внизу': 'Sections at the bottom',
+  'Отбор, списки, чеклист и оповещения открываются снизу. Касание по монете возвращает к её графику.':
+    'The screener, lists, checklist and alerts open from the bottom. Tap a symbol to return to its chart.',
+  'Откуда листаются монеты': 'Where the symbols come from',
+  'Полоса под графиком листает ту вкладку, что открывали последней: «Отбор» или «Список».':
+    'The strip under the chart flips through the tab you opened last: Screener or List.',
+  'Перетаскивание долгим нажатием': 'Drag with a long press',
+  'В списках подержите палец на монете или на заголовке списка — и перетащите на новое место.':
+    'In the lists, hold a finger on a symbol or on a list header, then drag it to a new place.',
+  'Отправить в мессенджер': 'Send to a messenger',
+  '«Поделиться списком» открывает системное меню: картинки графиков и список уходят в Telegram или WhatsApp в пару касаний.':
+    'Share list opens the system menu: chart pictures and the list go to Telegram or WhatsApp in a couple of taps.',
+  'Пуши на iPhone и iPad': 'Push on iPhone and iPad',
+  'Пуш-уведомления там работают, только если терминал добавлен на экран «Домой» и открыт оттуда.':
+    'Push notifications work there only if the terminal is added to the Home Screen and opened from it.',
+  'Перезапустить приложение': 'Restart the app',
+  'Если установленное приложение ведёт себя странно, пункт «Перезапустить приложение» в меню «Ещё» загрузит его заново.':
+    'If the installed app misbehaves, the Restart the app item in the More menu loads it again.',
 } satisfies Record<string, string>

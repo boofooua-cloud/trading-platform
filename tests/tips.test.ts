@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ICONS } from '../src/components/icons'
-import { parseKeys } from '../src/lib/hotkeys'
+import { HOTKEY_GROUPS, parseKeys } from '../src/lib/hotkeys'
 import { EN } from '../src/lib/i18n'
 import { TIPS, comboOf, dayKey, neighbor, pickDaily, tipOfCombo, tipsFor } from '../src/lib/tips'
 
@@ -23,6 +23,19 @@ describe('подсказки дня', () => {
     expect(lost).toEqual([])
   })
 
+  it('каждое сочетание из справки по клавишам упомянуто в какой-нибудь подсказке', () => {
+    // слова в {скобках} — действия мышью: сверяем только настоящие клавиши
+    const said = tipsFor(false).map((t) => `${t.keys ?? ''} ${t.text}`).join(' ').replace(/[{}]/g, '').replace(/＋/g, '+')
+    const lost: string[] = []
+    for (const g of HOTKEY_GROUPS)
+      for (const [spec] of g.keys)
+        for (const alt of spec.split(' / ')) {
+          const keys = alt.replace(/\{[^}]*\}/g, '').replace(/＋/g, '+').replace(/^\+|\+$/g, '').trim()
+          if (keys && !said.includes(keys)) lost.push(`${g.title}: ${alt}`)
+        }
+    expect(lost).toEqual([])
+  })
+
   it('часть видео — одна из семнадцати, сочетания не пересекаются', () => {
     const combos = TIPS.flatMap((t) => t.combos ?? [])
     expect(new Set(combos).size).toBe(combos.length)
@@ -35,8 +48,8 @@ describe('подсказки дня', () => {
     expect(touch.some((t) => t.on === 'desk')).toBe(false)
     expect(desk.some((t) => t.on === 'touch')).toBe(false)
     expect(touch.every((t) => !t.keys)).toBe(true)
-    expect(touch.length).toBeGreaterThan(10)
-    expect(desk.length).toBeGreaterThan(30)
+    expect(touch.length).toBeGreaterThan(30)
+    expect(desk.length).toBeGreaterThan(80)
   })
 
   it('на день — первая не показанная и не освоенная; всё показано — ничего', () => {
