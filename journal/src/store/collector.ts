@@ -256,7 +256,8 @@ export function startTrial() {
 export function addServerAccount(exchange: ExchangeId, kind: AccountKind, label: string, apiKey: string, secret: string) {
   return act(async () => {
     const box = await sealKey(collector.info?.key ?? '', apiKey.trim(), secret.trim(), token)
-    const a = await api<ServerAccount>('POST', '/v1/journal/accounts', { token, body: { exchange, kind, label, box, depthDays: prefs.depthDays } })
+    // «всю доступную» (0) сервер понял бы как глубину по умолчанию — просим наибольшую, что он принимает
+    const a = await api<ServerAccount>('POST', '/v1/journal/accounts', { token, body: { exchange, kind, label, box, depthDays: prefs.depthDays || 730 } })
     // счёт могли раньше удалить из журнала — раз добавляют снова, он нужен
     state.removed = state.removed.filter((x) => x !== a.id)
     schedule(0)

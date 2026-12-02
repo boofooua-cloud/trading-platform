@@ -2,7 +2,7 @@ import { computed, reactive, watch } from 'vue'
 import { load, persist, save } from '../../../src/lib/storage'
 import { dayKey, neighbor, pickDaily } from '../../../src/lib/tips'
 import { tipById, tipsFor, type JTip } from '../lib/tips'
-import { state } from './journal'
+import { prefs, state } from './journal'
 import { ui } from './view'
 
 /**
@@ -140,6 +140,13 @@ export function startTips() {
       if (!id) return
       learn('trade-card')
       if (tips.auto) closeTip()
+    },
+  )
+  // сами поменяли глубину истории — общую или у счёта (новый счёт получает её без участия человека)
+  watch(
+    () => [prefs.depthDays, { ...prefs.depths }] as const,
+    ([depth, depths], [was, before]) => {
+      if (depth !== was || Object.keys(depths).some((id) => id in before && depths[id] !== before[id])) learn('history')
     },
   )
   watch(
