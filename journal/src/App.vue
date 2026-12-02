@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import Icon from '../../src/components/Icon.vue'
 import ProductSwitch from '../../src/components/ProductSwitch.vue'
+import Popover from './components/Popover.vue'
 import { load, save } from '../../src/lib/storage'
 import { onWake } from '../../src/lib/wake'
 import SyncDialog from './components/SyncDialog.vue'
@@ -35,7 +36,7 @@ const TABS: { id: Tab; label: () => string; icon: string }[] = [
   { id: 'tests', label: () => t('Тесты'), icon: 'flask' },
   { id: 'accounts', label: () => t('Счета'), icon: 'lock' },
 ]
-/** в нижней панели телефона — шесть разделов; «Счета» там открываются значком в шапке */
+/** в нижней панели телефона — шесть разделов; «Счета» там — в меню «Ещё» в шапке */
 const PHONE_TABS = TABS.filter((x) => x.id !== 'accounts')
 
 // ---------- тема: по умолчанию как в tvx, переключается отдельно ----------
@@ -52,6 +53,7 @@ watch(
   },
   { immediate: true },
 )
+const toggleLang = () => (i18n.lang = i18n.lang === 'ru' ? 'en' : 'ru')
 function toggleTheme() {
   theme.value = theme.value === 'dark' ? 'light' : 'dark'
   save('j:theme', theme.value)
@@ -133,28 +135,42 @@ const loaded = computed(() => state.ready && boards.loaded)
         :compact-below="1280"
       />
       <nav class="tabs" :aria-label="t('Разделы')">
-        <button v-for="x in TABS" :key="x.id" class="tab" :class="{ on: ui.tab === x.id }" @click="ui.tab = x.id">
+        <button v-for="x in TABS" :key="x.id" class="tab" :class="{ on: ui.tab === x.id }" :title="x.label()" @click="ui.tab = x.id">
           <Icon :name="x.icon" :size="18" /><span>{{ x.label() }}</span>
           <i v-if="x.id === 'accounts' && failed" class="dot-warn" />
         </button>
       </nav>
       <div class="mode" role="radiogroup" :aria-label="t('Какой журнал открыт')">
         <button role="radio" :aria-checked="!prefs.tests" :class="{ on: !prefs.tests }" :title="t('Сделки с биржи, результат в долларах')" @click="prefs.tests = false">{{ t('Биржа') }}</button>
-        <button role="radio" :aria-checked="prefs.tests" :class="{ on: prefs.tests }" :title="t('Журнал тестов: сделки с сохранённых графиков, результат в R')" @click="prefs.tests = true"><Icon name="flask" :size="14" />{{ t('Тесты') }} · R</button>
+        <button role="radio" :aria-checked="prefs.tests" :class="{ on: prefs.tests }" :title="t('Журнал тестов: сделки с сохранённых графиков, результат в R')" @click="prefs.tests = true"><Icon name="flask" :size="14" />{{ t('Тесты') }}<span class="mode-r"> · R</span></button>
       </div>
       <span class="grow" />
       <button v-if="canRefresh" class="btn" :disabled="busy" :title="t('Обновить с бирж')" :aria-label="t('Обновить с бирж')" @click="refreshAll()">
         <Icon name="refresh" :size="18" :class="{ spin: busy }" />
       </button>
-      <button class="btn only-phone" :class="{ on: ui.tab === 'accounts' }" :title="t('Счета')" :aria-label="t('Счета')" @click="ui.tab = 'accounts'">
-        <Icon name="lock" :size="18" /><i v-if="failed" class="dot-warn" />
-      </button>
-      <button class="btn" :title="t('Синхронизация устройств')" :aria-label="t('Синхронизация устройств')" @click="ui.syncOpen = true">
+      <!-- компьютер: всё кнопками; телефон: то же одним меню «Ещё» — в шапке места только на переключатели -->
+      <button class="btn no-phone" :title="t('Синхронизация устройств')" :aria-label="t('Синхронизация устройств')" @click="ui.syncOpen = true">
         <Icon :name="cloud.code && cloud.online ? 'cloud' : 'cloudOff'" :size="18" :class="{ faint: !cloud.code }" />
       </button>
-      <button class="btn" :class="{ on: tips.current }" :title="t('Подсказка дня: приёмы работы с журналом')" :aria-label="t('Подсказка дня: приёмы работы с журналом')" @click="toggleTips"><Icon name="bulb" :size="18" /></button>
-      <button class="btn" :title="t('Тёмная или светлая тема')" :aria-label="t('Тёмная или светлая тема')" @click="toggleTheme"><Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="18" /></button>
-      <button class="btn lang" :aria-label="t('Язык')" @click="i18n.lang = i18n.lang === 'ru' ? 'en' : 'ru'">{{ i18n.lang === 'ru' ? 'EN' : 'RU' }}</button>
+      <button class="btn no-phone" :class="{ on: tips.current }" :title="t('Подсказка дня: приёмы работы с журналом')" :aria-label="t('Подсказка дня: приёмы работы с журналом')" @click="toggleTips"><Icon name="bulb" :size="18" /></button>
+      <button class="btn no-phone" :title="t('Тёмная или светлая тема')" :aria-label="t('Тёмная или светлая тема')" @click="toggleTheme"><Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="18" /></button>
+      <button class="btn lang no-phone" :aria-label="t('Язык')" @click="toggleLang">{{ i18n.lang === 'ru' ? 'EN' : 'RU' }}</button>
+      <Popover class="only-phone" align="right">
+        <template #button="{ open, toggle }">
+          <button class="btn more" :class="{ on: open || ui.tab === 'accounts' }" :title="t('Ещё: счета и настройки')" :aria-label="t('Ещё: счета и настройки')" @click="toggle">
+            <Icon name="more" :size="18" /><i v-if="failed" class="dot-warn" />
+          </button>
+        </template>
+        <template #default="{ close }">
+          <button class="menu-item" :class="{ on: ui.tab === 'accounts' }" @click="(ui.tab = 'accounts'), close()">
+            <Icon name="lock" :size="16" />{{ t('Счета') }}<i v-if="failed" class="dot-warn in-menu" />
+          </button>
+          <button class="menu-item" @click="(ui.syncOpen = true), close()"><Icon :name="cloud.code && cloud.online ? 'cloud' : 'cloudOff'" :size="16" />{{ t('Синхронизация устройств') }}</button>
+          <button class="menu-item" @click="toggleTips(), close()"><Icon name="bulb" :size="16" />{{ t('Подсказка дня') }}</button>
+          <button class="menu-item" @click="toggleTheme(), close()"><Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="16" />{{ theme === 'dark' ? t('Светлая тема') : t('Тёмная тема') }}</button>
+          <button class="menu-item" @click="toggleLang(), close()"><Icon name="text" :size="16" />{{ i18n.lang === 'ru' ? 'English' : 'Русский' }}</button>
+        </template>
+      </Popover>
     </header>
 
     <div v-if="prefs.tests && dataTab" class="demo-bar">
@@ -279,6 +295,13 @@ const loaded = computed(() => state.ready && boards.loaded)
   display: none;
   position: relative;
 }
+.more {
+  position: relative;
+}
+.dot-warn.in-menu {
+  position: static;
+  margin-left: auto;
+}
 .lang {
   font-size: 12px;
   font-weight: 600;
@@ -389,6 +412,15 @@ const loaded = computed(() => state.ready && boards.loaded)
 .bottom {
   display: none;
 }
+/* тесно: подпись остаётся только у открытого раздела, остальные — значками с подсказкой */
+@media (max-width: 1299px) {
+  .tab:not(.on) span {
+    display: none;
+  }
+  .tab {
+    padding: 0 9px;
+  }
+}
 @media (max-width: 999px) {
   .brand-name {
     display: none;
@@ -396,8 +428,12 @@ const loaded = computed(() => state.ready && boards.loaded)
 }
 @media (max-width: 899px) {
   .tabs,
-  .brand-name {
+  .brand-name,
+  .no-phone {
     display: none;
+  }
+  .mode {
+    margin-left: 2px;
   }
   .products {
     margin-right: 0;
@@ -438,6 +474,18 @@ const loaded = computed(() => state.ready && boards.loaded)
   .welcome {
     margin-top: 2vh;
     padding: 24px 18px;
+  }
+}
+/* узкий телефон: логотип и «· R» уступают место переключателям */
+@media (max-width: 399px) {
+  .brand,
+  .mode-r {
+    display: none;
+  }
+}
+@media (max-width: 339px) {
+  .mode .icon {
+    display: none;
   }
 }
 </style>

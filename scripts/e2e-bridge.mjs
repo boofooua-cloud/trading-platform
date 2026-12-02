@@ -313,7 +313,9 @@ try {
     await p2.click('.btab:nth-child(4)')
     await p2.waitForTimeout(300)
     check('правило риска дошло до телефона', (await p2.inputValue('.rk-rule >> nth=1 >> input')) === '30')
-    await p2.click('.top .only-phone')
+    // «Счета» на телефоне — первым пунктом меню «Ещё» в шапке
+    await p2.click('.top .more')
+    await p2.click('.top .pop-panel .menu-item >> nth=0')
     const acctText = (await p2.textContent('.acct-list').catch(() => '')) ?? ''
     check('на телефоне счета помечены как «ключ на другом устройстве»', /ключ на другом устройстве/.test(acctText))
     await p2.click('.btab:nth-child(1)')
