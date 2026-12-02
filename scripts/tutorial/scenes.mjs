@@ -1087,6 +1087,16 @@ async function chapters12to15(d) {
   )
   await d.say(
     ru(
+      'У tvx две части: графики и журнал сделок. Переключатель между ними стоит слева на верхней панели — и в терминале, и в журнале. Журнал собирает статистику по вашим сделкам на бирже.',
+      'tvx has two parts: charts and the trading journal. The switch between them sits on the left of the top bar, both in the terminal and in the journal. The journal builds statistics from your exchange trades.',
+    ),
+    async () => {
+      await d.hover('.topbar .psw a')
+      await d.sleep(1200)
+    },
+  )
+  await d.say(
+    ru(
       'Лампочка — подсказка дня. Раз в день терминал показывает один приём: например, что с зажатым Shift рисунок и позиция тянутся без магнита. Подсказки листаются, из каждой можно перейти к нужной части этого обзора, а показ отключается одной кнопкой.',
       'The light bulb is the tip of the day. Once a day the terminal shows one technique: for example, that holding Shift drags a drawing or a position without the magnet. You can flip through the tips, jump from any of them to the right part of this overview, and turn them off with one button.',
     ),

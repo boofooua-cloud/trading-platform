@@ -3,6 +3,7 @@ import { tips, toggleTips } from '../stores/tips'
 import { computed, reactive } from 'vue'
 import Icon from './Icon.vue'
 import Dropdown from './Dropdown.vue'
+import ProductSwitch from './ProductSwitch.vue'
 import LayoutIcon from './LayoutIcon.vue'
 import TfDropdown from './TfDropdown.vue'
 import { EXCHANGE_NAMES, MARKET_NAMES } from '../types'
@@ -113,6 +114,18 @@ loadStars()
 
 <template>
   <header class="topbar">
+    <!-- графики и журнал — две части tvx; переключатель стоит первым, как и в шапке журнала -->
+    <template v-if="!isPhone">
+      <ProductSwitch
+        current="charts"
+        href="./journal/"
+        :labels="{ charts: t('Графики'), journal: t('Журнал') }"
+        :hint="t('Журнал сделок: статистика по вашим сделкам на бирже')"
+        :label="t('Части tvx')"
+        :compact-below="1380"
+      />
+      <span class="sep" />
+    </template>
     <button class="btn symbol" :title="t('Поиск инструмента')" @click="openSearch()">
       <Icon name="search" :size="16" />
       <b>{{ pane.symbol.symbol }}</b>
@@ -380,7 +393,6 @@ loadStars()
     <button v-if="!isPhone" class="btn donate" :class="{ pulse: donate.pulse }" :title="t('Поддержать проект')" :aria-label="t('Поддержать проект')" @click="app.donateOpen = true">
       <Icon name="heart" />
     </button>
-    <a v-if="!isPhone" class="btn" href="./journal/" :title="t('Журнал сделок: статистика по вашим сделкам на бирже')" :aria-label="t('Журнал сделок: статистика по вашим сделкам на бирже')"><Icon name="trendUp" /></a>
     <button v-if="!isPhone" class="btn" :title="t('Обучение: видео-обзор терминала')" @click="app.tutorialOpen = true"><Icon name="learn" /></button>
     <button v-if="!isPhone" class="btn" :class="{ on: tips.current }" :title="t('Подсказка дня: приёмы работы с терминалом')" :aria-label="t('Подсказка дня: приёмы работы с терминалом')" @click="toggleTips"><Icon name="bulb" /></button>
     <button v-if="!isPhone" class="btn" :title="t('Горячие клавиши (?)')" @click="app.hotkeysOpen = true"><Icon name="keyboard" /></button>
@@ -699,7 +711,8 @@ loadStars()
 .custom .btn.sm {
   padding: 0 8px;
 }
-@media (max-width: 1099px) {
+/* подпись «Индикаторы» уступает место переключателю «Графики | Журнал» */
+@media (max-width: 1459px) {
   .wide {
     display: none;
   }

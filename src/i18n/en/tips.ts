@@ -319,8 +319,8 @@ export default {
   'В окне синхронизации можно задать свой список ретрансляторов — по одному в строке.':
     'In the sync window you can set your own list of relays, one per line.',
   'Журнал сделок': 'Trade journal',
-  'В журнале — статистика по вашим сделкам на бирже. Он открывается с верхней панели, а на телефоне — из меню «Ещё».':
-    'The journal holds statistics on your exchange trades. Open it from the top bar, or from the More menu on a phone.',
+  'В журнале — статистика по вашим сделкам на бирже. Переключатель «Графики | Журнал» стоит слева на верхней панели, а на телефоне — первым в меню «Ещё».':
+    'The journal holds statistics on your exchange trades. The Charts | Journal switch sits on the left of the top bar, and at the top of the More menu on a phone.',
   'Рисование на телефоне': 'Drawing on a phone',
   'Карандаш на верхней панели открывает инструменты рисования — полосой под графиком.':
     'The pencil on the top bar opens the drawing tools as a strip under the chart.',

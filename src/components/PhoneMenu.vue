@@ -3,6 +3,7 @@ import { toggleTips } from '../stores/tips'
 import { fmtStars, github, loadStars, REPO_URL } from '../lib/github'
 import Icon from './Icon.vue'
 import Dropdown from './Dropdown.vue'
+import ProductSwitch from './ProductSwitch.vue'
 import LayoutIcon from './LayoutIcon.vue'
 import {
   app,
@@ -76,8 +77,17 @@ loadStars()
     </template>
     <template #default="{ close }">
       <div class="pm">
+        <!-- на телефоне в верхней панели переключателю нет места: он первым в этом меню -->
+        <ProductSwitch
+          class="pm-switch"
+          block
+          current="charts"
+          href="./journal/"
+          :labels="{ charts: t('Графики'), journal: t('Журнал') }"
+          :hint="t('Журнал сделок: статистика по вашим сделкам на бирже')"
+          :label="t('Части tvx')"
+        />
         <button class="menu-item" :disabled="refreshing" @click="refreshAll(), close()"><Icon name="refresh" :size="16" />{{ t('Обновить данные') }}</button>
-        <a class="menu-item" href="./journal/" @click="close()"><Icon name="trendUp" :size="16" />{{ t('Журнал сделок') }}</a>
         <button class="menu-item" @click="(app.tutorialOpen = true), close()"><Icon name="learn" :size="16" />{{ t('Обучение: видео-обзор') }}</button>
         <button class="menu-item" @click="toggleTips(), close()"><Icon name="bulb" :size="16" />{{ t('Подсказка дня') }}</button>
         <button class="menu-item donate" @click="(app.donateOpen = true), close()"><Icon name="heart" :size="16" />{{ t('Поддержать проект') }}</button>
@@ -166,6 +176,9 @@ loadStars()
 .pm {
   min-width: 250px;
   max-width: 300px;
+}
+.pm-switch {
+  margin: 2px 2px 6px;
 }
 .menu-title {
   padding: 8px 10px 4px;

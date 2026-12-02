@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import Icon from '../../src/components/Icon.vue'
+import ProductSwitch from '../../src/components/ProductSwitch.vue'
 import { load, save } from '../../src/lib/storage'
 import { onWake } from '../../src/lib/wake'
 import SyncDialog from './components/SyncDialog.vue'
@@ -119,8 +120,18 @@ const loaded = computed(() => state.ready && boards.loaded)
     <header class="top">
       <a class="brand" :href="tvxHome()" :title="t('Открыть терминал tvx')">
         <img src="/icon.svg" width="26" height="26" alt="" />
-        <span class="brand-name">tvx <span class="muted">{{ t('журнал') }}</span></span>
+        <span class="brand-name">tvx</span>
       </a>
+      <!-- графики и журнал — две части tvx; переключатель стоит первым, как и в верхней панели терминала -->
+      <ProductSwitch
+        class="products"
+        current="journal"
+        :href="tvxHome()"
+        :labels="{ charts: t('Графики'), journal: t('Журнал') }"
+        :hint="t('Открыть терминал tvx')"
+        :label="t('Части tvx')"
+        :compact-below="1280"
+      />
       <nav class="tabs" :aria-label="t('Разделы')">
         <button v-for="x in TABS" :key="x.id" class="tab" :class="{ on: ui.tab === x.id }" @click="ui.tab = x.id">
           <Icon :name="x.icon" :size="18" /><span>{{ x.label() }}</span>
@@ -144,7 +155,6 @@ const loaded = computed(() => state.ready && boards.loaded)
       <button class="btn" :class="{ on: tips.current }" :title="t('Подсказка дня: приёмы работы с журналом')" :aria-label="t('Подсказка дня: приёмы работы с журналом')" @click="toggleTips"><Icon name="bulb" :size="18" /></button>
       <button class="btn" :title="t('Тёмная или светлая тема')" :aria-label="t('Тёмная или светлая тема')" @click="toggleTheme"><Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="18" /></button>
       <button class="btn lang" :aria-label="t('Язык')" @click="i18n.lang = i18n.lang === 'ru' ? 'en' : 'ru'">{{ i18n.lang === 'ru' ? 'EN' : 'RU' }}</button>
-      <a class="btn to-tvx" :href="tvxHome()"><Icon name="chart" :size="18" /><span>{{ t('Графики') }}</span></a>
     </header>
 
     <div v-if="prefs.tests && dataTab" class="demo-bar">
@@ -224,7 +234,7 @@ const loaded = computed(() => state.ready && boards.loaded)
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-right: 14px;
+  margin-right: 8px;
   color: var(--text);
   text-decoration: none;
   font-weight: 650;
@@ -232,9 +242,6 @@ const loaded = computed(() => state.ready && boards.loaded)
 }
 .brand img {
   border-radius: 6px;
-}
-.brand .muted {
-  font-weight: 500;
 }
 .tabs {
   display: flex;
@@ -277,11 +284,13 @@ const loaded = computed(() => state.ready && boards.loaded)
   font-weight: 600;
   color: var(--muted);
 }
-.to-tvx {
-  margin-left: 4px;
-  padding: 0 11px;
-  border: 1px solid var(--border);
-  text-decoration: none;
+.products {
+  margin-right: 10px;
+}
+/* черта между частями tvx и разделами журнала: иначе они читаются одним рядом вкладок */
+.tabs {
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
 }
 .faint {
   opacity: 0.5;
@@ -380,18 +389,21 @@ const loaded = computed(() => state.ready && boards.loaded)
 .bottom {
   display: none;
 }
+@media (max-width: 999px) {
+  .brand-name {
+    display: none;
+  }
+}
 @media (max-width: 899px) {
   .tabs,
-  .to-tvx span {
+  .brand-name {
     display: none;
+  }
+  .products {
+    margin-right: 0;
   }
   .only-phone {
     display: inline-flex;
-  }
-  .to-tvx {
-    border: 0;
-    padding: 0 8px;
-    margin: 0;
   }
   .brand {
     margin-right: 4px;
