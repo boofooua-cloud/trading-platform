@@ -43,7 +43,10 @@ export interface ServerAccount {
   /** биржа не дала проверить, что ключ только для чтения */
   unchecked?: boolean
   gen: number
-  status: { busy: boolean; progress: number; pulledAt: number; rev: number; error?: BridgeErrorCode; message?: string }
+  /** на сколько дней назад нужна история; больше, чем отдаёт биржа, — вся доступная */
+  depthDays?: number
+  /** from — с какого момента история загружена */
+  status: { busy: boolean; progress: number; pulledAt: number; rev: number; from?: number; error?: BridgeErrorCode; message?: string }
 }
 
 export interface ServerStatus {

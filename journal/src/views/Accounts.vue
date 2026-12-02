@@ -9,7 +9,7 @@ import { explainError } from '../lib/errors'
 import { fmtAgo, fmtDate } from '../lib/format'
 import { plural, t } from '../lib/i18n'
 import { settings } from '../store/extras'
-import { collector, refreshServer, removeServerAccount } from '../store/collector'
+import { collector, refreshServer, removeServerAccount, setServerDepth } from '../store/collector'
 import { detectBridge, prefs, refresh, removeAccount, setDemo, state, trades, type AccountView } from '../store/journal'
 import { cloud } from '../store/sync'
 import { ui } from '../store/view'
@@ -44,9 +44,14 @@ const DEPTHS = [90, 180, 365, 730, 0]
 const depthLabel = (d: number) => (d ? plural(d, ['день', 'дня', 'дней'], ['day', 'days']) : t('всю доступную'))
 /** у счёта — только те варианты, что короче истории его биржи: глубже она всё равно не отдаёт */
 const depthsOf = (x: ExchangeId) => DEPTHS.filter((d) => d === 0 || d < historyDaysOf(x))
-function depthOf(id: string, x: ExchangeId) {
-  const d = prefs.depths[id] ?? prefs.depthDays
-  return d && d < historyDaysOf(x) ? d : 0
+/** глубину счёта моста хранит журнал (и передаёт мосту), серверного — сервер (сервер старой версии её не сообщает — тогда выбора нет) */
+function depthOf(a: AccountView) {
+  const d = (a.server ? a.depthDays : prefs.depths[a.id]) ?? prefs.depthDays
+  return d && d < historyDaysOf(a.exchange) ? d : 0
+}
+function setDepth(a: AccountView, days: number) {
+  if (a.server) void setServerDepth(a.id, days)
+  else prefs.depths[a.id] = days
 }
 
 /** Для какого браузера показывать установку: по умолчанию — для того, в котором открыт журнал */
@@ -137,12 +142,13 @@ const browser = ref<'chromium' | 'firefox' | 'safari'>(/Firefox\//.test(ua) ? 'f
             <span v-else class="muted mono-s">••••{{ a.hint }}</span>
             <span class="grow" />
             <select
-              v-if="a.local && depthsOf(a.exchange).length > 1"
+              v-if="(a.local || (a.server && collector.active && a.depthDays)) && depthsOf(a.exchange).length > 1"
               class="field sel sm-sel"
-              :value="depthOf(a.id, a.exchange)"
+              :value="depthOf(a)"
+              :disabled="a.server && collector.busy"
               :title="t('Сколько истории держать в журнале. Если увеличить — недостающая часть догрузится с биржи.')"
               :aria-label="t('Глубина истории счёта')"
-              @change="prefs.depths[a.id] = +($event.target as HTMLSelectElement).value"
+              @change="setDepth(a, +($event.target as HTMLSelectElement).value)"
             >
               <option v-for="d in depthsOf(a.exchange)" :key="d" :value="d">{{ depthLabel(d) }}</option>
             </select>
@@ -163,7 +169,7 @@ const browser = ref<'chromium' | 'firefox' | 'safari'>(/Firefox\//.test(ua) ? 'f
             <template v-else-if="live(a) && state.pulled[a.id]"> · {{ t('обновлено {when}', { when: fmtAgo(state.pulled[a.id], ui.now) }) }}</template>
             <template v-else-if="live(a)"> · {{ t('ждёт первой загрузки') }}</template>
             <template v-else> · {{ t('ключ на другом устройстве — сделки приходят через синхронизацию') }}</template>
-            <template v-if="a.local && state.loadedFrom[a.id]"> · {{ t('история с {date}', { date: fmtDate(state.loadedFrom[a.id], true) }) }}</template>
+            <template v-if="live(a) && state.loadedFrom[a.id]"> · {{ t('история с {date}', { date: fmtDate(state.loadedFrom[a.id], true) }) }}</template>
             <span v-if="a.expiresAt && daysLeft(a.expiresAt) <= 21" class="exp-warn"> · {{ t('ключ истекает {date}', { date: fmtDate(a.expiresAt, true) }) }}</span>
           </div>
           <div v-if="state.jobs[a.id]?.busy" class="progress"><span :style="{ width: Math.max(4, (state.jobs[a.id]?.progress ?? 0) * 100) + '%' }" /></div>

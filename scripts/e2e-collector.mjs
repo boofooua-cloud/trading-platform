@@ -252,6 +252,18 @@ try {
   await until(async () => (await card.getByText(/Оплачено до/).count()) > 0, 'подписка после перезагрузки')
   check((await tradesOf('Bybit основной')) === before + 1, 'после перезагрузки сделки на месте')
 
+  // ---------- глубина истории серверного счёта ----------
+  const bybitRow = rows.filter({ hasText: 'Bybit основной' })
+  const sinceOf = async () => /история с ([^·]+)/.exec((await bybitRow.locator('.acct-sub').textContent()) ?? '')?.[1]?.trim() ?? ''
+  await until(async () => !!(await sinceOf()), 'видно начало загруженной истории')
+  const sinceBefore = await sinceOf()
+  check((await rows.filter({ hasText: 'Binance основной' }).locator('select').count()) === 0, 'у Binance выбирать глубину не из чего')
+  await bybitRow.locator('select').selectOption({ label: 'всю доступную' })
+  const yearOf = (s) => Number(/\d{4}/.exec(s)?.[0] ?? 0)
+  await until(async () => yearOf(await sinceOf()) > 0 && yearOf(await sinceOf()) <= new Date().getFullYear() - 1, 'история загружена на всю глубину Bybit', 60000)
+  await until(async () => (await tradesOf('Bybit основной')) === before + 1, 'сделки на месте после загрузки заново', 30000)
+  check(true, `глубина серверного счёта сменилась, история загружена заново без потерь (${sinceBefore} → ${await sinceOf()})`)
+
   // ---------- бот ----------
   say('/journal')
   await until(async () => sent.some((m) => m.text.includes('оплачен до') && m.text.includes('2 из 5')), '/journal')

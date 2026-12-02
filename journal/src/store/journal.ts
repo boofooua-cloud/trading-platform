@@ -27,6 +27,8 @@ export interface AccountView extends Account {
   kind?: 'live' | 'demo' | 'copy'
   /** биржа не дала проверить, что ключ только для чтения */
   unchecked?: boolean
+  /** глубина истории серверного счёта, дней (у счетов моста она в prefs.depths) */
+  depthDays?: number
 }
 
 export interface Job {
