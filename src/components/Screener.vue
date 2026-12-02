@@ -149,7 +149,13 @@ const head = (id: SortKey) => settings.sort === id
 // при перелистывании клавишами открытая монета остаётся на виду
 watch(
   () => symbolKey(activePane.value.symbol),
-  () => nextTick(() => document.querySelector('.sc-row.active')?.scrollIntoView({ block: 'nearest' })),
+  () =>
+    nextTick(() => {
+      const row = document.querySelector<HTMLElement>('.sc-row.active')
+      row?.scrollIntoView({ block: 'nearest' })
+      // фокус был на строке списка — переносим его на открытую монету, чтобы стрелки шли от неё
+      if (row && document.activeElement?.classList.contains('sc-row')) row.focus({ preventScroll: true })
+    }),
 )
 </script>
 

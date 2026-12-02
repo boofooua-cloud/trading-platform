@@ -212,6 +212,8 @@ export class StreamSocket {
       this.forceReconnect()
       return
     }
+    // в фоне таймеры замедлены, и очередь может не успевать уходить: проверки не копим
+    if (this.outbox.length) return
     this.enqueue(this.cfg.ping(this.nextId++))
   }
 

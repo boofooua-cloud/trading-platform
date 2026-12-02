@@ -1024,6 +1024,17 @@ export class DrawingsLayer {
     return true
   }
 
+  /** Цены точек выбранного рисунка числами (линии, прямоугольник, Фибоначчи): index — номер точки */
+  setPointPrice(index: number, price: number): boolean {
+    const d = this.selected()
+    if (!d || isPosition(d.type) || d.pin || !(price > 0) || !d.pts[index]) return false
+    if (d.pts[index].p === price) return true
+    checkpoint()
+    d.pts = d.pts.map((pt, i) => (i === index ? { t: pt.t, p: price } : pt))
+    this.redraw()
+    return true
+  }
+
   /** Вход, стоп и цель выбранной позиции числами. false — значения несовместимы */
   setPosition(entry: number, stop: number, target: number): boolean {
     const d = this.selected()

@@ -212,6 +212,12 @@ function nudgeSelected(e: KeyboardEvent): boolean {
 
 function onPlain(e: KeyboardEvent): boolean {
   const chart = chartAt(activeIndex.value)
+  // последним щёлкали по списку монет — стрелки листают его, даже если на графике выбран рисунок
+  const inList = !!(e.target as HTMLElement | null)?.closest?.('aside.side')
+  if ((e.code === 'ArrowUp' || e.code === 'ArrowDown') && inList) {
+    stepSymbol(e.code === 'ArrowUp' ? -1 : 1)
+    return true
+  }
   if (nudgeSelected(e)) return true
   switch (e.code) {
     case 'Escape':

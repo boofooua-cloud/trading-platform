@@ -323,6 +323,10 @@ const SCALES: { id: ScaleMode; label: string; title: string }[] = [
 function toggleScale(id: ScaleMode) {
   pane.scale = pane.scale === id ? 'normal' : id
 }
+// окно становится активным ещё при нажатии (activate), поэтому дата по умолчанию — из него
+function openGoTo() {
+  app.gotoOpen = true
+}
 </script>
 
 <template>
@@ -359,6 +363,7 @@ function toggleScale(id: ScaleMode) {
       <button v-for="s in SCALES" :key="s.id" class="chip" :class="{ on: pane.scale === s.id }" :title="t(s.title)" @click="toggleScale(s.id)">
         {{ t(s.label) }}
       </button>
+      <button class="chip" :title="t('Перейти к дате (Alt+G)')" :aria-label="t('Перейти к дате (Alt+G)')" @click="openGoTo"><Icon name="calendar" :size="13" /></button>
       <button v-if="atrCapable" class="chip" :class="{ on: app.atrTable }" :title="t('Таблица ATR: стоп, тейк, люфт, границы дня')" @click="app.atrTable = !app.atrTable">ATR</button>
       <button v-if="isPhone && !app.zen" class="chip" :title="t('Только график: убрать панели, на весь экран')" @click="setZen(true)"><Icon name="maximize" :size="13" /></button>
       <!-- телефон набок или «только график»: полосы с монетами под графиком нет — листаем отсюда -->

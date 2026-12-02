@@ -68,7 +68,10 @@ const OI_POLL_MS = 60_000
 const OI_MAX_POINTS = 1500
 /** Как часто проверяем, не отстал ли график от времени */
 const WATCH_MS = 15_000
+/** Больше стольких свечей в памяти не держим: при догрузке дальний от экрана край отрезается */
 const MAX_BARS = 30_000
+/** Дальше стольких свечей от загруженного — не листаем подряд, а сразу загружаем окно вокруг даты */
+const NEAR_BARS = 3000
 /** пустых точек будущего: не меньше, с запасом до края экрана и не больше */
 const FUTURE_MIN = 300
 const FUTURE_MARGIN = 20
@@ -143,8 +146,22 @@ export class ChartController {
   private token = 0
   private offLive: (() => void) | null = null
   private loadingMore = false
+  private loadingNewer = false
   private refreshing = false
   private noMore = false
+  /**
+   * Загруженные свечи не доходят до сегодняшнего дня: график показывает «окно» в прошлом
+   * (перешли к дате или долистали далеко назад). Поток свечей тогда не применяется, а при прокрутке
+   * вправо окно догружается, пока не дойдёт до текущей свечи.
+   */
+  private detached = false
+  /** номер загруженного окна: ответы, пришедшие для прежнего окна, отбрасываются */
+  private win = 0
+  /** синхронизация времени просит дальний момент: куда прыгнуть после текущего прыжка (undefined — никуда, null — к текущей цене) */
+  private syncTarget: number | null | undefined = undefined
+  private syncJumping = false
+  /** пока вкладка была в фоне, пришли свечи, а график не перерисован */
+  private hiddenDirty = false
   private hoverIdx = -1
   private legendRaf = 0
   private colors: ChartColors
@@ -260,6 +277,24 @@ export class ChartController {
     el.addEventListener('pointerleave', this.onPointerOut)
     el.addEventListener('pointerdown', this.onPress)
     window.addEventListener('pointerup', this.onRelease)
+    window.addEventListener('pointercancel', this.onRelease)
+    document.addEventListener('visibilitychange', this.onVisible)
+  }
+
+  /** Вкладка снова на экране: свечи, пришедшие в фоне, выводим одним разом */
+  private onVisible = () => {
+    if (document.visibilityState !== 'visible' || !this.hiddenDirty || this.disposed) return
+    this.hiddenDirty = false
+    this.setAll()
+  }
+
+  /** Включает автомасштаб цены; во время перетаскивания мышью — сразу после отпускания кнопки */
+  private autoScaleOn() {
+    if (this.mouseDown) {
+      this.autoAfterRelease = true
+      return
+    }
+    this.chart.priceScale('right', 0).setAutoScale(true)
   }
 
   // ---------- запоминание вида ----------
@@ -282,9 +317,14 @@ export class ChartController {
    * а при отпускании возвращается, если график по вертикали не сдвинули (клик, сдвиг по времени).
    */
   private frozenRange: { from: number; to: number } | null = null
+  /** кнопка мыши нажата над графиком: библиотека, возможно, ведёт перетаскивание цены */
+  private mouseDown = false
+  /** пока кнопка была нажата, график сменил монету — автомасштаб включится после отпускания */
+  private autoAfterRelease = false
   private freezePriceScale(e: PointerEvent) {
     this.frozenRange = null
     if (e.pointerType !== 'mouse' || e.button !== 0) return
+    this.mouseDown = true
     const r = this.host.getBoundingClientRect()
     const x = e.clientX - r.left
     const y = e.clientY - r.top
@@ -309,8 +349,24 @@ export class ChartController {
     if (!now || (Math.abs(now.from - was.from) < h * 0.015 && Math.abs(now.to - was.to) < h * 0.015)) scale.setAutoScale(true)
   }
 
+  /**
+   * Автомасштаб возвращаем только после того, как библиотека завершит перетаскивание (её mouseup идёт
+   * после нашего pointerup). Иначе при включённом автомасштабе она не сбрасывает запомненное начало
+   * перетаскивания, и следующее перетаскивание — уже на другой монете — уносит шкалу к старым ценам.
+   */
   private onRelease = () => {
-    this.unfreezePriceScale()
+    if (!this.mouseDown && !this.frozenRange && !this.viewAtPress) return
+    setTimeout(this.afterRelease, 0)
+  }
+
+  private afterRelease = () => {
+    this.mouseDown = false
+    if (this.disposed) return
+    if (this.autoAfterRelease) {
+      this.autoAfterRelease = false
+      this.frozenRange = null
+      this.chart.priceScale('right', 0).setAutoScale(true)
+    } else this.unfreezePriceScale()
     if (!this.viewAtPress) return
     const before = this.viewAtPress
     this.viewAtPress = ''
@@ -335,7 +391,7 @@ export class ChartController {
       const offset = ts.scrollPosition()
       setView(viewKey(symbolKey(this.pane.symbol), this.tf.id), {
         spacing: ts.options().barSpacing,
-        realtime: offset > -3,
+        realtime: offset > -3 && !this.detached,
         offset,
         center: this.logicalToTime((r.from + r.to) / 2),
         price: range ? { from: range.from, to: range.to } : null,
@@ -453,6 +509,8 @@ export class ChartController {
     this.host.removeEventListener('pointerleave', this.onPointerOut)
     this.host.removeEventListener('pointerdown', this.onPress)
     window.removeEventListener('pointerup', this.onRelease)
+    window.removeEventListener('pointercancel', this.onRelease)
+    document.removeEventListener('visibilitychange', this.onVisible)
     clearTimeout(this.saveViewTimer)
     clearTimeout(this.retryTimer)
     clearInterval(this.watchTimer)
@@ -488,6 +546,10 @@ export class ChartController {
     this.shown = []
     this.noMore = false
     this.loadingMore = false
+    this.loadingNewer = false
+    this.detached = false
+    this.win++
+    this.syncTarget = undefined
     this.hoverIdx = -1
     this.syncIdx = -1
     this.pendingSyncTime = null
@@ -506,7 +568,7 @@ export class ChartController {
       this.rebuildShown()
       this.setAll()
       this.loadOi()
-      this.chart.priceScale('right').applyOptions({ autoScale: true })
+      this.autoScaleOn()
       this.chart.timeScale().scrollToPosition(carryOffset ?? app.view.marginRight, false)
       this.ui.loading = false
       // просьба показать дату важнее запомненного вида; свой вид у каждой монеты — по настройке
@@ -561,6 +623,7 @@ export class ChartController {
 
   /** Полная перезаливка данных во все серии */
   private setAll() {
+    this.hiddenDirty = false
     this.main.setData(this.shown.map((b) => this.point(b)))
     this.syncFuture()
     this.computeIndicators(true)
@@ -573,7 +636,8 @@ export class ChartController {
   private onBar(bar: Bar) {
     const bars = this.bars
     const n = bars.length
-    if (!n) return
+    // показано окно в прошлом: свежие свечи к нему не пришиваются
+    if (!n || this.detached) return
     const last = bars[n - 1]
     if (bar.time < last.time) return
     const isNew = bar.time > last.time
@@ -590,6 +654,12 @@ export class ChartController {
       if (isNew) this.shown.push(ha)
       else this.shown[m - 1] = ha
     }
+    // вкладка в фоне: только запоминаем свечи. Перерисовка и пересчёт индикаторов на каждое
+    // сообщение биржи грузят процессор впустую — браузер за это замораживает вкладку
+    if (document.visibilityState === 'hidden') {
+      this.hiddenDirty = true
+      return
+    }
     this.main.update(this.point(this.shown[this.shown.length - 1]))
     if (isNew) this.syncFuture()
     this.computeIndicators(false)
@@ -600,7 +670,7 @@ export class ChartController {
   /** Подтягивает последнюю цену из тикера: он обновляется чаще, чем поток свечей */
   patchLast(price: number) {
     const n = this.bars.length
-    if (!n || this.ui.loading || !(price > 0)) return
+    if (!n || this.ui.loading || this.detached || !(price > 0)) return
     const last = this.bars[n - 1]
     if (price === last.close) return
     // тикер уже относится к следующей свече — её пришлёт поток свечей
@@ -613,15 +683,17 @@ export class ChartController {
    * Не получилось — повторяет с растущей паузой: сеть после пробуждения устройства поднимается не сразу.
    */
   private async refreshTail(): Promise<boolean> {
+    if (this.detached) return true
     if (this.refreshing || !this.bars.length || this.ui.loading) return false
     this.refreshing = true
     clearTimeout(this.retryTimer)
     this.retryTimer = 0
     const token = this.token
+    const win = this.win
     const { symbol } = this.pane
     try {
       const res = await adapters[symbol.exchange].fetchKlines(symbol.market, symbol.symbol, this.tf, 500)
-      if (token !== this.token) return false
+      if (token !== this.token || win !== this.win) return false
       this.retries = 0
       this.lastDataAt = Date.now()
       if (!res.bars.length) return true
@@ -682,7 +754,7 @@ export class ChartController {
    */
   private watchStale = () => {
     const n = this.bars.length
-    if (this.disposed || !n || this.ui.loading || this.tf.id === '1M' || document.visibilityState !== 'visible') return
+    if (this.disposed || !n || this.ui.loading || this.detached || this.tf.id === '1M' || document.visibilityState !== 'visible') return
     const now = Date.now()
     if (now / 1000 - this.bars[n - 1].time < this.tf.sec + 20) return
     if (now - this.lastDataAt < 40_000 || now - this.lastWatchAt < 60_000) return
@@ -693,26 +765,33 @@ export class ChartController {
   /** Догружает более старую историю, когда пользователь докрутил до левого края */
   private async loadMore(): Promise<boolean> {
     if (this.loadingMore || this.noMore || this.ui.loading || !this.bars.length) return false
-    if (this.bars.length >= MAX_BARS) {
-      this.noMore = true
-      return false
-    }
     this.loadingMore = true
     const token = this.token
+    const win = this.win
     const { symbol } = this.pane
     try {
       const first = this.bars[0].time
       const res = await adapters[symbol.exchange].fetchKlines(symbol.market, symbol.symbol, this.tf, 1000, first * 1000)
-      if (token !== this.token) return false
+      if (token !== this.token || win !== this.win) return false
       const older = res.bars.filter((b) => b.time < first)
       if (!older.length) {
         this.noMore = true
         return false
       }
-      this.bars = older.concat(this.bars)
+      let bars = older.concat(this.bars)
+      // памяти не бесконечно: отрезаем самые новые свечи — график становится «окном» в прошлом
+      const cut = Math.max(0, bars.length - MAX_BARS)
+      const pos = this.chart.timeScale().scrollPosition()
+      if (cut) {
+        bars = bars.slice(0, bars.length - cut)
+        this.setDetached(true)
+      }
+      this.bars = bars
       if (res.precision > this.precision) this.setPrecision(res.precision)
       this.rebuildShown()
       this.setAll()
+      // экран привязан к последней свече: она отрезана — сдвигаем, чтобы на экране остались те же свечи
+      if (cut) this.chart.timeScale().scrollToPosition(pos + cut, false)
       // синхронизация времени просила момент, которого ещё не было в загруженной истории
       if (this.pendingSyncTime !== null) this.centerOn(this.pendingSyncTime)
       return true
@@ -729,10 +808,101 @@ export class ChartController {
     }
   }
 
+  /**
+   * Окно в прошлом: догружает более новые свечи, когда пользователь докрутил до его правого края.
+   * Дошли до текущей свечи — окно снова «живое».
+   */
+  private async loadNewer(): Promise<boolean> {
+    if (!this.detached || this.loadingNewer || this.ui.loading || !this.bars.length) return false
+    this.loadingNewer = true
+    const token = this.token
+    const win = this.win
+    const { symbol } = this.pane
+    try {
+      const last = this.bars[this.bars.length - 1].time
+      const end = (last + 1000 * this.tf.sec) * 1000
+      const toNow = end >= Date.now()
+      const res = await adapters[symbol.exchange].fetchKlines(symbol.market, symbol.symbol, this.tf, 1000, toNow ? undefined : end)
+      if (token !== this.token || win !== this.win) return false
+      const newer = res.bars.filter((b) => b.time > last)
+      if (!newer.length && !toNow) {
+        // дальше пропуск в данных — встаём на свежие свечи
+        await this.loadWindow(null)
+        return true
+      }
+      const ts = this.chart.timeScale()
+      const pos = ts.scrollPosition()
+      let bars = this.bars.concat(newer)
+      if (bars.length > MAX_BARS) {
+        bars = bars.slice(bars.length - MAX_BARS)
+        this.noMore = false
+      }
+      this.bars = bars
+      if (toNow) {
+        this.lastDataAt = Date.now()
+        this.setDetached(false)
+      }
+      if (res.precision > this.precision) this.setPrecision(res.precision)
+      this.rebuildShown()
+      this.setAll()
+      // новые свечи справа не должны сдвинуть то, что сейчас на экране
+      if (newer.length) ts.scrollToPosition(pos - newer.length, false)
+      return true
+    } catch {
+      return false
+    } finally {
+      if (token === this.token && win === this.win) {
+        this.loadingNewer = false
+        const r = this.chart.timeScale().getVisibleLogicalRange()
+        if (r && this.detached && r.to > this.bars.length - 10) setTimeout(() => this.loadNewer(), 150)
+      } else if (token === this.token) this.loadingNewer = false
+    }
+  }
+
+  /**
+   * Загружает свечи вокруг момента t (сек UTC) — без пролистывания всей истории до него.
+   * t = null — свежие свечи до текущей. Возвращает false, если загрузить не удалось.
+   */
+  private async loadWindow(t: number | null): Promise<boolean> {
+    if (!this.bars.length && this.ui.loading) return false
+    const token = this.token
+    const win = ++this.win
+    const { symbol } = this.pane
+    // момент встаёт ближе к середине окна: справа от него ещё полтысячи свечей
+    const end = t === null ? Infinity : (t + 500 * this.tf.sec) * 1000
+    const toNow = end >= Date.now()
+    this.loadingMore = this.loadingNewer = false
+    try {
+      const res = await adapters[symbol.exchange].fetchKlines(symbol.market, symbol.symbol, this.tf, INITIAL_BARS, toNow ? undefined : end)
+      if (token !== this.token || win !== this.win || !res.bars.length) return false
+      this.bars = res.bars
+      this.noMore = false
+      this.hoverIdx = -1
+      this.pendingSyncTime = null
+      if (toNow) this.lastDataAt = Date.now()
+      this.setDetached(!toNow)
+      if (res.precision > this.precision) this.setPrecision(res.precision)
+      this.rebuildShown()
+      this.setAll()
+      this.oiKey = ''
+      this.loadOi()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private setDetached(on: boolean) {
+    this.detached = on
+    const back = on || this.chart.timeScale().scrollPosition() < -3
+    if (back !== this.ui.scrolledBack) this.ui.scrolledBack = back
+  }
+
   private onRange = () => {
     const ts = this.chart.timeScale()
     const r = ts.getVisibleLogicalRange()
     if (r && r.from < 20) this.loadMore()
+    if (r && this.detached && r.to > this.bars.length - 20) this.loadNewer()
     // прокрутили правее, чем достроены пустые точки будущего, — достраиваем (не изнутри события шкалы)
     if (r && this.bars.length && r.to > this.bars.length - 1 + this.futureCount - FUTURE_MARGIN && !this.futureRaf) {
       this.futureRaf = requestAnimationFrame(() => {
@@ -740,7 +910,7 @@ export class ChartController {
         if (!this.disposed) this.syncFuture()
       })
     }
-    const back = ts.scrollPosition() < -3
+    const back = this.detached || ts.scrollPosition() < -3
     if (back !== this.ui.scrolledBack) this.ui.scrolledBack = back
     // график ещё доезжает по инерции после жеста — запомним вид, когда он остановится
     if (this.saveViewTimer && this.pointerInside) this.scheduleSaveView()
@@ -863,7 +1033,7 @@ export class ChartController {
         tfSec: () => this.tf.sec,
         yOf: (p) => this.main.priceToCoordinate(p) as number | null,
         fontSize: () => app.view.scaleFont,
-        enabled: () => app.view.countdown && this.live,
+        enabled: () => app.view.countdown && this.live && !this.detached,
         colors: () => (isOhlc(this.pane.chartType) ? this.colors : { up: this.colors.line, down: this.colors.line }),
         // в процентной шкале метку подписывает библиотека — в процентах
         priceText: (p) => (this.pane.scale === 'percent' ? null : this.main.priceFormatter().format(p)),
@@ -931,7 +1101,7 @@ export class ChartController {
     this.focusDone = f.id
     // дневные свечи идут по датам биржи (UTC), внутридневные показаны в местном времени
     const t = this.tf.sec >= 86400 ? Date.UTC(f.y, f.m - 1, f.d) / 1000 : new Date(f.y, f.m - 1, f.d).getTime() / 1000
-    this.chart.priceScale('right').applyOptions({ autoScale: true })
+    this.autoScaleOn()
     this.goToTime(t, undefined, focusFraction(this.tf.sec)).then(() => this.scheduleSaveView())
     return true
   }
@@ -944,17 +1114,48 @@ export class ChartController {
   /** Показывает момент t (сек UTC) в центре графика, при необходимости догружая историю */
   async goToTime(t: number, spacing?: number, frac = 0.5) {
     const token = this.token
-    for (let i = 0; i < 40 && this.bars.length && this.bars[0].time > t && !this.noMore; i++) {
-      if (!(await this.loadMore()) || token !== this.token) break
+    if (!this.bars.length) return
+    const sec = this.tf.sec
+    const first = this.bars[0].time
+    const last = this.bars[this.bars.length - 1].time
+    if (t < first && !this.noMore) {
+      // недалеко — догружаем историю подряд, далеко — сразу окно вокруг даты
+      if ((first - t) / sec > NEAR_BARS) await this.loadWindow(t)
+      else
+        for (let i = 0; i < 10 && this.bars.length && this.bars[0].time > t && !this.noMore; i++) {
+          if (!(await this.loadMore()) || token !== this.token) break
+        }
+    } else if (t > last && this.detached) {
+      if ((t - last) / sec > NEAR_BARS) await this.loadWindow(t)
+      else
+        for (let i = 0; i < 10 && this.detached && this.bars[this.bars.length - 1].time < t; i++) {
+          if (!(await this.loadNewer()) || token !== this.token) break
+        }
     }
     if (token === this.token) this.centerOn(t, spacing, frac)
+  }
+
+  /**
+   * «Перейти к дате»: wall — дата и время так, как их показывает шкала времени (в поясе графика;
+   * у дневных и старше — дата биржи). Момент встаёт там же, где при переходе по сетапу.
+   */
+  goToDate(wall: number) {
+    this.syncTarget = undefined
+    const t = wall - this.tzFor()
+    return this.goToTime(t, undefined, focusFraction(this.tf.sec)).then(() => this.scheduleSaveView())
+  }
+
+  /** Момент в центре экрана как его показывает шкала времени; null — график у текущей цены */
+  viewedWallTime(): number | null {
+    const t = this.viewedTime()
+    return t === null ? null : t + this.tz
   }
 
   /** Момент в центре экрана, если график отмотан в прошлое; null — график у текущей цены */
   viewedTime(): number | null {
     const ts = this.chart.timeScale()
     const r = ts.getVisibleLogicalRange()
-    if (!r || !this.bars.length || ts.scrollPosition() > -3) return null
+    if (!r || !this.bars.length || (ts.scrollPosition() > -3 && !this.detached)) return null
     return this.logicalToTime((r.from + r.to) / 2)
   }
 
@@ -963,11 +1164,44 @@ export class ChartController {
     if (this.pointerInside || !this.bars.length) return
     if (realtime) {
       this.pendingSyncTime = null
-      this.chart.timeScale().scrollToRealTime()
+      if (this.detached || this.syncJumping) this.syncJump(null)
+      else this.chart.timeScale().scrollToRealTime()
       return
     }
-    this.pendingSyncTime = t < this.bars[0].time && !this.noMore ? t : null
+    const first = this.bars[0].time
+    const last = this.bars[this.bars.length - 1].time
+    // момент далеко за загруженными свечами — прыгаем к нему окном, а не листаем историю подряд
+    if (this.syncJumping || (t < first && !this.noMore && (first - t) / this.tf.sec > NEAR_BARS) || (t > last && this.detached)) {
+      this.pendingSyncTime = null
+      this.syncJump(t)
+      return
+    }
+    this.pendingSyncTime = t < first && !this.noMore ? t : null
     this.centerOn(t)
+  }
+
+  /** Прыжки по синхронизации идут по одному; пока идёт прыжок, запоминается только последняя просьба */
+  private async syncJump(t: number | null) {
+    this.syncTarget = t
+    if (this.syncJumping) return
+    this.syncJumping = true
+    const token = this.token
+    try {
+      while (this.syncTarget !== undefined && token === this.token) {
+        const target = this.syncTarget
+        this.syncTarget = undefined
+        if (target === null) await this.toRealtime()
+        else await this.goToTime(target)
+      }
+    } finally {
+      this.syncJumping = false
+    }
+  }
+
+  /** К текущей цене; окно в прошлом сначала заменяется свежими свечами */
+  private async toRealtime() {
+    if (this.detached && !(await this.loadWindow(null))) return
+    this.chart.timeScale().scrollToPosition(app.view.marginRight, false)
   }
 
   /**
@@ -1043,14 +1277,18 @@ export class ChartController {
   resetView() {
     clearTimeout(this.saveViewTimer)
     clearView(viewKey(symbolKey(this.pane.symbol), this.tf.id))
-    this.chart.priceScale('right').applyOptions({ autoScale: true })
+    this.autoScaleOn()
     this.chart.timeScale().applyOptions({ barSpacing: 8 })
     this.chart.timeScale().scrollToPosition(app.view.marginRight, false)
   }
 
   goRealtime() {
-    this.chart.timeScale().scrollToRealTime()
-    this.scheduleSaveView()
+    this.syncTarget = undefined
+    if (this.detached) this.toRealtime().then(() => this.scheduleSaveView())
+    else {
+      this.chart.timeScale().scrollToRealTime()
+      this.scheduleSaveView()
+    }
   }
 
   /** Размер шрифта шкал поменяли в настройках */
@@ -1261,7 +1499,7 @@ export class ChartController {
     const key = `${symbolKey(symbol)}|${this.tf.id}`
     if (!refresh && key === this.oiKey) return
     if (refresh && key !== this.oiKey) refresh = false
-    if (refresh && document.visibilityState !== 'visible') return
+    if (refresh && (document.visibilityState !== 'visible' || this.detached)) return
     const token = this.token
     this.oiLoading = true
     try {

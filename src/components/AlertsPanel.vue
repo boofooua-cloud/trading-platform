@@ -6,7 +6,7 @@ import { app, activePane, setSymbol } from '../stores/app'
 import { tickers, useTickers } from '../stores/tickers'
 import Dropdown from './Dropdown.vue'
 import NotifyDialog from './NotifyDialog.vue'
-import { errorText, notify, notifyOn, rejectText, serverUrl } from '../stores/notify'
+import { errorText, notify, notifyOn, rejectText } from '../stores/notify'
 import {
   alerts,
   addAlert,
@@ -107,13 +107,20 @@ const time = (ms: number) => new Date(ms).toLocaleString(locale(), { day: '2-dig
       </p>
       <p v-else-if="permission === 'denied' && !notifyOn" class="hint muted">{{ t('Уведомления браузера выключены — сигнал придёт только в открытом приложении.') }}</p>
       <p v-if="notifyOn" class="hint">
-        <button type="button" class="link-plain" @click="notifyOpen = true">
+        <button type="button" class="link-plain" :title="t('Настроить уведомления')" @click="notifyOpen = true">
           <Icon name="bellRing" :size="14" />{{ channels }}<span v-if="notify.error" class="down"> · {{ errorText(notify.error) }}</span>
+          <Icon name="gear" :size="13" />
         </button>
       </p>
-      <p v-else-if="serverUrl" class="hint">
-        <button type="button" class="link" @click="notifyOpen = true">{{ t('Получать оповещения в Telegram или пушами') }}</button>{{ t(' — даже когда терминал закрыт.') }}
-      </p>
+      <!-- без каналов сигнал приходит только в открытый терминал — предлагаем это заметно, а не строкой мелкого текста -->
+      <button v-else type="button" class="notify-cta" @click="notifyOpen = true">
+        <span class="cta-icon"><Icon name="bellRing" :size="18" /></span>
+        <span class="cta-text">
+          <b>{{ t('Получать оповещения в Telegram или пушами') }}</b>
+          <span class="muted">{{ t('Сигнал придёт, даже когда терминал закрыт. Настройка — минута.') }}</span>
+        </span>
+        <Icon name="chevron" :size="16" class="cta-arrow" />
+      </button>
     </form>
     <NotifyDialog v-if="notifyOpen" @close="notifyOpen = false" />
 
@@ -198,6 +205,49 @@ const time = (ms: number) => new Date(ms).toLocaleString(locale(), { day: '2-dig
 }
 .link-plain:hover {
   color: var(--text);
+}
+.notify-cta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.notify-cta:hover {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.cta-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+}
+.cta-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cta-text b {
+  font-size: 13px;
+  color: var(--text);
+}
+.cta-arrow {
+  flex: none;
+  margin-left: auto;
+  color: var(--accent);
+  transform: rotate(-90deg);
 }
 .al-list {
   flex: 1;

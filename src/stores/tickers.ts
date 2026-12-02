@@ -42,14 +42,33 @@ const subs = new Map<string, Sub>()
 const listeners = new Set<(key: string, t: Ticker) => void>()
 let timer = 0
 
+/** цены, пришедшие, пока вкладка в фоне: в интерфейс попадут, когда она вернётся на экран */
+const hiddenKeys = new Set<string>()
+const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (isHidden() || !hiddenKeys.size) return
+    for (const key of hiddenKeys) {
+      const t = latest.get(key)
+      if (t) tickers[key] = t
+    }
+    hiddenKeys.clear()
+  })
+}
+
 function flush() {
   timer = 0
   const keys = [...dirty]
   dirty.clear()
+  // в фоне не перерисовываем списки и графики на каждую цену — это зря грузит процессор;
+  // слушатели (проверка оповещений) получают цены как обычно
+  const hidden = isHidden()
   for (const key of keys) {
     const t = latest.get(key)
     if (!t) continue
-    tickers[key] = t
+    if (hidden) hiddenKeys.add(key)
+    else tickers[key] = t
     for (const l of listeners) {
       // ошибка одного слушателя не должна останавливать обновление остальных цен
       try {

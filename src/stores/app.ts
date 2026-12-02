@@ -367,6 +367,8 @@ export const app = reactive({
   intervalInput: null as null | { text: string },
   hotkeysOpen: false,
   gotoOpen: false,
+  /** «Перейти к дате» — во всех окнах раскладки */
+  gotoAll: true,
   /** счётчик запросов «поставить курсор в поле цены оповещения» (Alt+A) */
   alertFocus: 0,
   /** окно ввода текста: новый текст в точке pt либо правка рисунка id */
