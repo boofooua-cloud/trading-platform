@@ -318,6 +318,25 @@ func TestAPIPush(t *testing.T) {
 	}
 }
 
+func TestClientIP(t *testing.T) {
+	a := &API{cfg: Config{IPHeader: "X-Forwarded-For"}}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "172.18.0.5:41000"
+	r.Header.Set("X-Forwarded-For", "1.2.3.4, 203.0.113.7")
+	if got := a.clientIP(r); got != "203.0.113.7" {
+		t.Fatalf("берётся адрес, дописанный прокси, а не подставленный клиентом: %s", got)
+	}
+	r.Header.Set("X-Forwarded-For", "не адрес")
+	if got := a.clientIP(r); got != "172.18.0.5" {
+		t.Fatalf("мусор в заголовке — адрес соединения: %s", got)
+	}
+	a.cfg.IPHeader = ""
+	r.Header.Set("X-Forwarded-For", "1.2.3.4")
+	if got := a.clientIP(r); got != "172.18.0.5" {
+		t.Fatalf("без IP_HEADER заголовок не учитывается: %s", got)
+	}
+}
+
 func TestAPILimits(t *testing.T) {
 	a := newAPIRig(t)
 	// перебор ключей: после 20 неверных с одного адреса — пауза, даже для верного ключа

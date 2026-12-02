@@ -141,7 +141,9 @@ func writeErr(w http.ResponseWriter, status int, code string) {
 
 func (a *API) clientIP(r *http.Request) string {
 	if a.cfg.IPHeader != "" {
-		if v := strings.TrimSpace(strings.Split(r.Header.Get(a.cfg.IPHeader), ",")[0]); v != "" {
+		// последний адрес в списке дописал наш прокси; первые мог подставить сам клиент
+		parts := strings.Split(r.Header.Get(a.cfg.IPHeader), ",")
+		if v := strings.TrimSpace(parts[len(parts)-1]); v != "" {
 			if ip, err := netip.ParseAddr(v); err == nil {
 				return ip.String()
 			}

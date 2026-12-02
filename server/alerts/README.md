@@ -65,7 +65,7 @@ alerts.example.com {
     reverse_proxy 127.0.0.1:8080
 }
 ```
-Set `IP_HEADER=X-Forwarded-For` in `.env`.
+Set `IP_HEADER=X-Forwarded-For` in `.env` (the server takes the last address in the header, the one the proxy added).
 
 Only set `IP_HEADER` if the server is reachable exclusively through the proxy or tunnel; otherwise the client
 address can be spoofed with that header to get around the limits.
