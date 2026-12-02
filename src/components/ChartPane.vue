@@ -11,7 +11,9 @@ import { symbolKey } from '../types'
 import { app, activeIndex, paneCount, isPhone, phoneWide, setZen, theme, toast, type ScaleMode } from '../stores/app'
 import { stepInfo, stepSymbol } from '../stores/screener'
 import { tickers, useTickers } from '../stores/tickers'
-import { alerts, addAlert, moveAlert, removeAlert, type PriceAlert } from '../stores/alerts'
+import { addAlert, moveAlert, removeAlert, shownAlerts, type PriceAlert } from '../stores/alerts'
+import { ghosts } from '../stores/journalDay'
+import { m1, sim, simNow, simPrice } from '../stores/sim'
 import { clearDrawings, drawings, drawingsOf, selection } from '../stores/drawings'
 import { crosshairBus, dateFocus, timeBus } from '../stores/sync'
 import { useDayStats } from '../stores/atr'
@@ -50,6 +52,7 @@ onMounted(() => {
   c.draw.bind(overlay.value!)
   c.draw.setList(drawingsOf(key.value))
   c.setAlertLines(alertPrices.value)
+  c.draw.setGhosts(ghosts.value[key.value] ?? [])
   c.load()
   window.addEventListener('keydown', onKey)
   document.addEventListener('pointerdown', closeMenu, true)
@@ -136,7 +139,19 @@ watch(
   },
 )
 
-const alertPrices = computed(() => alerts.filter((a) => a.active && symbolKey(a.ref) === key.value).map((a) => ({ price: a.price, repeat: a.repeat })))
+// ---------- день журнала и симулятор ----------
+
+// сделки дня журнала по этой монете — «призраки» поверх графика
+watch(() => ghosts.value[key.value], (list) => ctrl.value?.draw.setGhosts(list ?? []))
+// симуляцию включили, выключили или сменили её день — окно загружается заново: с историей до дня либо с живыми свечами
+watch(() => [sim.on, sim.day], () => ctrl.value?.load())
+watch(simNow, (now) => ctrl.value?.simApply(now))
+// минутки монеты пришли позже, чем загрузился график
+watch(() => m1[key.value], () => ctrl.value?.simApply(simNow.value))
+/** Цена, от которой считается сторона оповещения: в симуляции — её цена, а не живая */
+const lastPrice = (fallback: number) => (sim.on ? simPrice(pane.symbol) : tickers[key.value]?.last) ?? ctrl.value?.legend.value?.c ?? fallback
+
+const alertPrices = computed(() => shownAlerts.value.filter((a) => a.active && symbolKey(a.ref) === key.value).map((a) => ({ price: a.price, repeat: a.repeat })))
 watch(alertPrices, (p) => ctrl.value?.setAlertLines(p))
 
 // ---------- рисунки ----------
@@ -170,7 +185,7 @@ function activate() {
 
 // ---------- линии оповещений: их можно тянуть мышью или пальцем ----------
 
-const paneAlerts = computed(() => alerts.filter((a) => a.active && symbolKey(a.ref) === key.value))
+const paneAlerts = computed(() => shownAlerts.value.filter((a) => a.active && symbolKey(a.ref) === key.value))
 const overAlert = ref(false)
 let alertDrag: PriceAlert | null = null
 let alertMoved = false
@@ -244,7 +259,7 @@ function onAlertMove(e: PointerEvent) {
   alertMoved = true
   const price = c.priceAt(e.clientY - host.value.getBoundingClientRect().top)
   if (price == null || !(price > 0)) return
-  moveAlert(alertDrag, +price.toFixed(precision.value), tickers[key.value]?.last ?? price)
+  moveAlert(alertDrag, +price.toFixed(precision.value), lastPrice(price))
 }
 function onAlertUp(e?: Event) {
   const a = alertDrag
@@ -293,8 +308,7 @@ function closeMenu(e: Event) {
   if (menu.open && !(e.target as HTMLElement).closest?.('.ctx-menu')) menu.open = false
 }
 function menuAlert() {
-  const last = tickers[key.value]?.last ?? ctrl.value?.legend.value?.c ?? menu.price
-  addAlert(pane.symbol, +menu.price.toFixed(precision.value), last)
+  addAlert(pane.symbol, +menu.price.toFixed(precision.value), lastPrice(menu.price))
   toast(t('Оповещение: {symbol} {price}', { symbol: pane.symbol.symbol, price: fmtPrice(menu.price, precision.value) }))
   menu.open = false
 }

@@ -322,4 +322,11 @@ export default {
   Журнал: 'Journal',
   'Части tvx': 'Parts of tvx',
   'Журнал сделок: статистика по вашим сделкам на бирже': 'Trading journal: statistics on your exchange trades',
+  'Журнал и симулятор': 'Journal and simulator',
+  'Записи журнала тестов по дням и проигрывание дня заново': 'Test journal entries by day and replaying a day',
+  'Открыть журнал по дням; в симуляторе — пуск и пауза': 'Open the journal by day; in the simulator — play and pause',
+  'В симуляторе: шаг на одну свечу': 'In the simulator: step one candle',
+  'Следующая / предыдущая запись дня': 'Next / previous entry of the day',
+  'Строки «дата монета направление уровень» становятся записями журнала тестов': '“date coin side level” lines become test journal entries',
+  'При открытом журнале': 'With the journal open',
 } satisfies Record<string, string>

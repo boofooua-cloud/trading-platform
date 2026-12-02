@@ -7,6 +7,8 @@ import { load, save } from '../../src/lib/storage'
 import { onWake } from '../../src/lib/wake'
 import SyncDialog from './components/SyncDialog.vue'
 import TipCard from './components/TipCard.vue'
+import AccountChips from './components/AccountChips.vue'
+import { tests as books } from '../../src/stores/tests'
 import ChartModal from './components/ChartModal.vue'
 import TradeDrawer from './components/TradeDrawer.vue'
 import { i18n, t } from './lib/i18n'
@@ -14,11 +16,12 @@ import { boards, initBoards } from './store/boards'
 import { startBridgeConfig } from './store/bridgeConfig'
 import { initExtras } from './store/extras'
 import { initTests } from './store/tests'
+import { startTests } from './store/testbooks'
 import { pollCollector, refreshServer, startCollector } from './store/collector'
 import { init, pollNow, prefs, setDemo, refresh, state } from './store/journal'
 import { cloud, startSync } from './store/sync'
 import { startTips, tips, toggleTips } from './store/tips'
-import { tvxHome, ui, type Tab } from './store/view'
+import { shownBooks, tvxHome, ui, type Tab } from './store/view'
 import Accounts from './views/Accounts.vue'
 import Board from './views/Board.vue'
 import Journal from './views/Journal.vue'
@@ -97,6 +100,7 @@ onMounted(async () => {
   window.addEventListener('hashchange', fromHash)
   // доски и настройки поднимаются до синхронизации: она сразу сверяет их с другими устройствами
   await Promise.all([init(), initBoards(), initExtras(), initTests()])
+  startTests()
   startSync()
   startBridgeConfig()
   void startCollector()
@@ -113,6 +117,15 @@ onMounted(async () => {
 // в журнале тестов счета не нужны: сделки берутся из сохранённых графиков
 const empty = computed(() => state.ready && !state.accounts.length && !prefs.tests)
 /** разделы, которым нужны сделки: без счетов вместо них — приветствие */
+/** сколько источников в нынешнем режиме и что из них выбрано — подпись кнопки «С чем работаем» */
+const sourceCount = computed(() => (prefs.tests ? books.books.length : state.accounts.length))
+const sourceLabel = computed(() => {
+  const all = prefs.tests ? books.books.map((b) => ({ id: b.id, name: b.name })) : state.accounts.map((a) => ({ id: a.id, name: a.label }))
+  const picked = prefs.tests ? shownBooks() : prefs.accounts
+  const on = all.filter((x) => !picked.length || picked.includes(x.id))
+  if (on.length === all.length) return prefs.tests ? t('Все журналы') : t('Все счета')
+  return on.length === 1 ? on[0].name : t('{n} из {m}', { n: on.length, m: all.length })
+})
 const dataTab = computed(() => ui.tab !== 'accounts' && ui.tab !== 'notes' && ui.tab !== 'tests')
 const loaded = computed(() => state.ready && boards.loaded)
 </script>
@@ -138,9 +151,21 @@ const loaded = computed(() => state.ready && boards.loaded)
       </nav>
       <div class="mode" role="radiogroup" :aria-label="t('Какой журнал открыт')">
         <button role="radio" :aria-checked="!prefs.tests" :class="{ on: !prefs.tests }" :title="t('Сделки с биржи, результат в долларах')" @click="prefs.tests = false">{{ t('Биржа') }}</button>
-        <button role="radio" :aria-checked="prefs.tests" :class="{ on: prefs.tests }" :title="t('Журнал тестов: сделки с сохранённых графиков, результат в R')" @click="prefs.tests = true"><Icon name="flask" :size="14" />{{ t('Тесты') }}<span class="mode-r"> · R</span></button>
+        <button role="radio" :aria-checked="prefs.tests" :class="{ on: prefs.tests }" :title="t('Журналы тестов: сделки «на бумаге», результат в R')" @click="prefs.tests = true"><Icon name="flask" :size="14" />{{ t('Тесты') }}<span class="mode-r"> · R</span></button>
       </div>
       <span class="grow" />
+      <Popover v-if="dataTab && sourceCount > 1" class="src" align="right">
+        <template #button="{ toggle }">
+          <button class="btn src-btn" data-test="sources" :title="t('С чем работаем: счета или журналы тестов')" @click="toggle">
+            <Icon :name="prefs.tests ? 'flask' : 'layers'" :size="16" /><span>{{ sourceLabel }}</span><Icon name="chevron" :size="14" />
+          </button>
+        </template>
+        <div class="src-pop">
+          <div class="cap">{{ t('С чем работаем') }}</div>
+          <AccountChips />
+          <p class="muted">{{ t('Выбор действует на сводку, сделки, журнал и риск. Счета и журналы тестов не смешиваются: их разделяет переключатель «Биржа · Тесты».') }}</p>
+        </div>
+      </Popover>
       <button v-if="canRefresh" class="btn" :disabled="busy" :title="t('Обновить с бирж')" :aria-label="t('Обновить с бирж')" @click="refreshAll()">
         <Icon name="refresh" :size="18" :class="{ spin: busy }" />
       </button>
@@ -171,8 +196,8 @@ const loaded = computed(() => state.ready && boards.loaded)
 
     <div v-if="prefs.tests && dataTab" class="demo-bar">
       <Icon name="flask" :size="16" />
-      <span>{{ t('Журнал тестов: сделки — позиции с сохранённых графиков, результат в рисках (R).') }}</span>
-      <button class="linkish" @click="ui.tab = 'tests'">{{ t('Сохранённые графики') }}</button>
+      <span>{{ t('Журналы тестов: сделки — их записи, результат в рисках (R).') }}</span>
+      <button class="linkish" @click="ui.tab = 'tests'">{{ t('Журналы и записи') }}</button>
       <button class="linkish" @click="prefs.tests = false">{{ t('К сделкам с биржи') }}</button>
     </div>
     <div v-else-if="prefs.demo && dataTab" class="demo-bar">
@@ -458,6 +483,30 @@ const loaded = computed(() => state.ready && boards.loaded)
 }
 @media (max-width: 339px) {
   .mode .icon {
+    display: none;
+  }
+}
+.src-btn {
+  gap: 6px;
+  font-size: 12.5px;
+}
+.src-pop {
+  width: min(360px, 86vw);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.src-pop .acct-chips {
+  flex-wrap: wrap;
+}
+.src-pop p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+@media (max-width: 899px) {
+  .src {
     display: none;
   }
 }

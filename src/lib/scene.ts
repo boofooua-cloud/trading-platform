@@ -58,6 +58,8 @@ export interface TestEntry {
   tags: string[]
   /** монета активного окна */
   ref: SymbolRef
+  /** журнал тестов, в котором ведутся позиции записи (src/lib/tests.ts); нет — журнал по умолчанию */
+  book?: string
   list: TestPos[]
   scene: Scene
 }

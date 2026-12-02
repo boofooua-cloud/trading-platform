@@ -4,7 +4,7 @@ import { onWake } from '../../../src/lib/wake'
 import type { Envelope, NostrEvent, SyncKeys } from '../../../src/lib/nostr'
 import { isDemo } from '../core/demo'
 import { accountDoc, packTrade, sortTrades, unpackTrade, weekOf } from '../core/pack'
-import { TESTS, type Note, type Trade } from '../core/types'
+import { isTestAcct, type Note, type Trade } from '../core/types'
 import { importAccount, importNotes, importSnapshot, importWeek, notes, quarterOf, snapshots, state, trades } from './journal'
 import { userDoc, userDocNames } from './userdocs'
 
@@ -76,7 +76,7 @@ function getDoc(id: string): unknown {
   }
   if (kind === 'u') return userDoc(acct)?.get()
   // пометки к сделкам журнала тестов синхронизируются как у обычного счёта
-  if (!(kind === 'n' && acct === TESTS) && (state.removed.includes(acct) || !state.accounts.some((a) => a.id === acct))) return undefined
+  if (!(kind === 'n' && isTestAcct(acct)) && (state.removed.includes(acct) || !state.accounts.some((a) => a.id === acct))) return undefined
   if (kind === 's') return snapshots[acct]
   if (kind === 't') {
     const week = Number(part)

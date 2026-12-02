@@ -1,7 +1,9 @@
 import { computed, reactive } from 'vue'
 import { formatSetup } from '../../../src/lib/setup'
 import { encodeTrade, type TradeView } from '../../../src/lib/scene'
-import { netOf, TESTS, type Account } from '../core/types'
+import { netOf, type Account } from '../core/types'
+import { isFilled, levelsOf, parseDayKey, type TestEntry } from '../../../src/lib/tests'
+import { bookOf, tests } from '../../../src/stores/tests'
 import { matchTrades, periodRange, previousRange, type Period, type PeriodId, type Range, type TradeFilter } from '../core/filters'
 import type { Ctx } from '../core/metrics'
 import { balanceBack } from '../core/risk'
@@ -11,6 +13,7 @@ import { t } from '../lib/i18n'
 import type { Board } from './boards'
 import { settings } from './extras'
 import { marks, notes, prefs, snapshots, state, trades, tzMin } from './journal'
+import { bookIdOf, dayStart, entryIdOf, isTest, testAcct } from './testbooks'
 
 /** Что сейчас на экране: раздел, отбор сделок, открытая сделка */
 export type Tab = 'board' | 'trades' | 'journal' | 'risk' | 'notes' | 'tests' | 'accounts'
@@ -48,7 +51,7 @@ export const periodLabel = (p: Period): string => {
   return `${d(p.from)} – ${d(p.to)}`
 }
 
-/** Открыт журнал тестов: все разделы считают позиции с сохранённых графиков, результат — в R */
+/** Открыты журналы тестов: все разделы считают их записи как сделки, результат — в R */
 export const testMode = computed(() => prefs.tests)
 /** В чём результат: доллары у сделок с биржи, риски у тестов */
 export const unit = () => (prefs.tests ? 'R' : 'USD')
@@ -72,15 +75,29 @@ export const rangeOf = (p: Period): Range => periodRange(p, ui.now, tzMin, setti
 
 /** Счета, которые показываются: выбранные (из тех, что есть) или все */
 export function pickAccounts(selected: string[]): string[] {
-  if (prefs.tests) return [TESTS]
+  if (prefs.tests) return shownBooks().map(testAcct)
   const have = selected.filter((id) => state.accounts.some((a) => a.id === id))
   return have.length ? have : state.accounts.map((a) => a.id)
 }
 
 export const tradesOf = (accounts: string[]): Trade[] => accounts.flatMap((id) => trades[id] ?? [])
 
-const TEST_ACCOUNT = (): Account => ({ id: TESTS, exchange: 'binance', label: t('Тесты'), hint: '', addedAt: 0 })
-export const accountOf = (id: string) => (id === TESTS ? TEST_ACCOUNT() : state.accounts.find((a) => a.id === id))
+/** Журналы тестов, показанные в режиме «Тесты»: отмеченные (из тех, что есть) или все */
+export function shownBooks(): string[] {
+  const have = prefs.testBooks.filter((id) => tests.books.some((b) => b.id === id))
+  return have.length ? have : tests.books.map((b) => b.id)
+}
+/** Отмечает или снимает журнал тестов; все отмечены — хранится пустой набор */
+export function toggleBook(id: string) {
+  const set = new Set(shownBooks())
+  if (set.has(id)) set.delete(id)
+  else set.add(id)
+  prefs.testBooks = !set.size || set.size === tests.books.length ? [] : tests.books.map((b) => b.id).filter((x) => set.has(x))
+}
+
+/** «Счёт» журнала тестов: среди счетов пользователя его нет */
+const testAccount = (id: string): Account => ({ id, exchange: 'binance', label: bookOf(bookIdOf(id))?.name ?? t('Тесты'), hint: '', addedAt: 0 })
+export const accountOf = (id: string) => (isTest(id) ? testAccount(id) : state.accounts.find((a) => a.id === id))
 export const accountName = (id: string) => accountOf(id)?.label ?? id
 
 /** Средства на счетах сейчас (по последним снимкам) */
@@ -116,7 +133,8 @@ export interface BoardData {
 }
 
 export function boardData(b: Board): BoardData {
-  const accounts = pickAccounts(b.accounts)
+  // у доски нет своего выбора счетов — она следует общему («С чем работаем» в шапке)
+  const accounts = b.accounts.length ? pickAccounts(b.accounts) : shownAccounts.value
   const pool = tradesOf(accounts)
   const range = rangeOf(boardPeriod(b))
   const equity = equityOf(accounts)
@@ -149,14 +167,16 @@ export function widgetData(d: BoardData, b: Board, w: WidgetDef): { trades: Trad
 /** Ссылка, открывающая сделку на графике tvx: монета, биржа, сторона и день входа */
 export function tvxLink(tr: Trade): string {
   const d = new Date(tr.open)
+  const entry = isTest(tr.acct) ? testEntryOf(tr.id) : undefined
   const setup = formatSetup({
     date: { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() },
-    exchange: accountOf(tr.acct)?.exchange,
-    market: 'futures',
+    exchange: entry?.ex ?? accountOf(tr.acct)?.exchange,
+    market: entry?.mk ?? 'futures',
     symbol: tr.sym,
     side: tr.side > 0 ? 'long' : 'short',
   })
-  return new URL('../', new URL('./', location.href)).href + '?q=' + encodeURIComponent(setup)
+  // j — сама сделка: терминал откроет её день во вкладке «Журнал» и покажет позицию на графике
+  return new URL('../', new URL('./', location.href)).href + '?q=' + encodeURIComponent(setup) + '&j=' + encodeURIComponent(tr.id)
 }
 
 /** Адрес самого tvx — журнал лежит в его подпапке */
@@ -176,17 +196,48 @@ export function tradeView(tr: Trade): TradeView {
   return v
 }
 
+/** Запись журнала тестов, из которой сделана сделка */
+export const testEntryOf = (tradeId: string) => tests.entries.find((e) => e.id === entryIdOf(tradeId))
+
 /** Открывает сделку на графике tvx в окне поверх журнала: вход, выход, стоп и тейк */
 export function openTradeChart(tr: Trade) {
-  // сделка журнала тестов — позиция с сохранённого графика: открываем сам график
-  if (tr.acct === TESTS) return openTestChart(testEntryOf(tr.id), `${tr.sym} · ${tr.side > 0 ? 'Long' : 'Short'}`)
-  ui.chart = { title: `${tr.sym} · ${tr.side > 0 ? 'Long' : 'Short'}`, hash: '#trade=' + encodeTrade(tradeView(tr)), link: tvxLink(tr) }
+  const title = `${tr.sym} · ${tr.side > 0 ? 'Long' : 'Short'}`
+  if (isTest(tr.acct)) {
+    const e = testEntryOf(tr.id)
+    const book = e && bookOf(e.book)
+    // запись с сохранённых графиков открывается так же, как была сохранена
+    if (e?.sc) return openTestChart(e.sc, title)
+    if (e && book) {
+      const l = levelsOf(e, book)
+      const v: TradeView = { symbol: e.sym, exchange: e.ex, side: e.side > 0 ? 'long' : 'short', entry: l.entry, open: tr.open, stop: l.stop, take: l.target }
+      if (tr.exit) v.exit = tr.exit
+      if (tr.close) v.close = tr.close
+      ui.chart = { title, hash: '#trade=' + encodeTrade(v), link: tvxLink(tr) }
+      return
+    }
+  }
+  ui.chart = { title, hash: '#trade=' + encodeTrade(tradeView(tr)), link: tvxLink(tr) }
 }
 
-/** Запись журнала тестов, из которой взята сделка: «tests:<запись>-<позиция>» */
-export const testEntryOf = (tradeId: string) => tradeId.slice(TESTS.length + 1).split('-')[0]
+/** Запись журнала тестов на графике — и та, что ещё не вошла: день, уровни и исход, если он есть */
+export function openEntryChart(e: TestEntry) {
+  const title = `${e.sym} · ${e.side > 0 ? 'Long' : 'Short'}`
+  if (e.sc) return openTestChart(e.sc, title)
+  const book = bookOf(e.book)
+  if (!book) return
+  const l = levelsOf(e, book)
+  const res = isFilled(e.res) ? e.res : null
+  const v: TradeView = { symbol: e.sym, exchange: e.ex, side: e.side > 0 ? 'long' : 'short', entry: l.entry, open: (res?.fill ?? e.t ?? dayStart(e.day)) * 1000, stop: l.stop, take: l.target }
+  if (res?.exit && res.px) {
+    v.exit = res.px
+    v.close = res.exit * 1000
+  }
+  const { y, m, d } = parseDayKey(e.day)
+  const q = formatSetup({ date: { y, m, d }, exchange: e.ex, market: e.mk, symbol: e.sym, side: v.side })
+  ui.chart = { title, hash: '#trade=' + encodeTrade(v), link: tvxHome() + '?q=' + encodeURIComponent(q) + '&j=' + encodeURIComponent(`${testAcct(e.book)}:${e.sym}:${e.side > 0 ? 'L' : 'S'}:${e.id}`) }
+}
 
-/** Открывает запись журнала тестов: графики встают так же, как при сохранении */
+/** Открывает сохранённые графики журнала тестов: они встают так же, как при сохранении */
 export function openTestChart(id: string, title: string) {
   ui.chart = { title, hash: '#test=' + id, link: tvxHome() + '#test=' + id }
 }

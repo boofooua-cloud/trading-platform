@@ -6,8 +6,8 @@ import { netOf } from '../core/types'
 import { fmtDateTime, fmtMoney, fmtPrice, fmtQty, fmtSpan } from '../lib/format'
 import { t } from '../lib/i18n'
 import { allCats, allExits, allTags, notes, setNote } from '../store/journal'
-import { accountOf, openTradeChart, pickAccounts, tradesOf, ui, unit } from '../store/view'
-import { TESTS } from '../core/types'
+import { accountOf, openTradeChart, pickAccounts, testEntryOf, tradesOf, ui, unit } from '../store/view'
+import { isTestAcct } from '../core/types'
 import TagEditor from './TagEditor.vue'
 
 /** Боковая карточка сделки: цифры, метки, заметка, переход на график tvx */
@@ -15,7 +15,9 @@ import TagEditor from './TagEditor.vue'
 const trade = computed(() => (ui.open ? (tradesOf(pickAccounts([])).find((x) => x.id === ui.open) ?? null) : null))
 const account = computed(() => (trade.value ? accountOf(trade.value.acct) : undefined))
 /** сделка журнала тестов: позиция с сохранённого графика, результат в R */
-const isTest = computed(() => trade.value?.acct === TESTS)
+const isTest = computed(() => !!trade.value && isTestAcct(trade.value.acct))
+/** запись сделана с сохранённых графиков — откроется так же, как была сохранена */
+const hasScene = computed(() => !!trade.value && isTest.value && !!testEntryOf(trade.value.id)?.sc)
 const note = computed(() => (trade.value ? notes[trade.value.id] : undefined))
 const tone = (v: number) => (v > 0 ? 'up' : v < 0 ? 'down' : '')
 
@@ -106,7 +108,7 @@ onBeforeUnmount(() => {
 
         <p v-if="trade.partial" class="warn">{{ t('Начало этой сделки не попало в загруженную историю: цена входа неизвестна, результат неполный. В статистике она не учитывается.') }}</p>
 
-        <button class="btn primary dr-chart" @click="showChart"><Icon name="chart" :size="18" /> {{ isTest ? t('Открыть сохранённый график') : t('Открыть на графике tvx') }}</button>
+        <button class="btn primary dr-chart" @click="showChart"><Icon name="chart" :size="18" /> {{ hasScene ? t('Открыть сохранённый график') : t('Открыть на графике tvx') }}</button>
 
         <section v-if="!isTest">
           <h4>{{ t('План: стоп и тейк') }}</h4>

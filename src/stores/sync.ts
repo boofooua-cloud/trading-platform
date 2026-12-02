@@ -15,7 +15,8 @@ export const crosshairBus = shallowRef<{
  * Просьба показать дату во всех окнах (вставленный сетап или ссылка). key — инструмент, к которому
  * она относится: окно выполняет просьбу, когда в нём загружены данные этого инструмента.
  */
-export const dateFocus = shallowRef<{ id: number; key: string; y: number; m: number; d: number; at: number } | null>(null)
+/** t — точный момент (сек): на внутридневных интервалах график встаёт на него, а не на начало дня */
+export const dateFocus = shallowRef<{ id: number; key: string; y: number; m: number; d: number; at: number; t?: number } | null>(null)
 
 /** Момент времени в центре панели, которую прокручивает пользователь, — для синхронизации времени */
 export const timeBus = shallowRef<{ pane: number; time: number; realtime: boolean } | null>(null)

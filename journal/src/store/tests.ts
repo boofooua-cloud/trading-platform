@@ -1,17 +1,22 @@
 import { reactive, watch } from 'vue'
 import { deleteTest, loadShot, loadTests, onTestsChanged, saveTest } from '../../../src/lib/testJournal'
-import { posDone, posFilled, type TestEntry, type TestPos } from '../../../src/lib/scene'
-import { TESTS, type Trade } from '../core/types'
+import type { TestEntry, TestPos } from '../../../src/lib/scene'
+import { isFilled } from '../../../src/lib/tests'
+import { dayInTz } from '../../../src/lib/tzoffset'
+import { dropSceneEntries, entryOfPos, evaluateTests, syncSceneEntries } from '../../../src/stores/tests'
+import { t } from '../lib/i18n'
 import { onWake } from '../../../src/lib/wake'
 import { kvGet, kvSet } from './db'
-import { state, trades } from './journal'
+import { state } from './journal'
+import { chartTz } from './testbooks'
 import { registerUserDocFamily } from './userdocs'
 
 /**
- * Журнал тестов: записи, которые терминал tvx сохраняет кнопкой «В журнал тестов» — графики с
- * уровнями, позицией и текстами. Журнал показывает их списком, считает итог в R и открывает запись
- * на графике так же, как она была сохранена. Записи синхронизируются между устройствами по одной;
- * картинка-миниатюра остаётся на устройстве, где запись сделана.
+ * Сохранённые графики журнала тестов: записи, которые терминал tvx сохраняет кнопкой «В журнал тестов» —
+ * графики с уровнями, позициями и текстами. Журнал показывает их карточками и открывает так же, как они
+ * были сохранены. Позиции записи ведутся в журнале тестов (src/stores/tests.ts) как обычные его записи:
+ * там считается исход и ход цены. Записи синхронизируются между устройствами по одной; картинка-миниатюра
+ * остаётся на устройстве, где запись сделана.
  */
 export const tests = reactive<Record<string, TestEntry>>({})
 export const shots = reactive<Record<string, string>>({})
@@ -56,51 +61,17 @@ function clean(raw: unknown): TestEntry | null {
     text: str(e.text, 8000),
     tags: Array.isArray(e.tags) ? e.tags.filter((x): x is string => typeof x === 'string').map((x) => x.slice(0, 32)).slice(0, 12) : [],
     ref: { exchange: e.ref.exchange === 'bybit' ? 'bybit' : 'binance', market: e.ref.market === 'spot' ? 'spot' : 'futures', symbol: str(e.ref.symbol, 24) },
+    ...(typeof e.book === 'string' && /^[A-Za-z0-9]{1,24}$/.test(e.book) ? { book: e.book } : {}),
     list: (Array.isArray(e.list) ? e.list : []).slice(0, 200).map(cleanPos).filter((p): p is TestPos => !!p),
     scene: e.scene,
   }
 }
 
-/**
- * Позиция как сделка журнала: с ней работают те же доски, список, отборы и пометки, что и со сделками
- * с биржи. Объём — единица, делённая на риск, поэтому результат сделки равен её итогу в R.
- * Позиции, вход которых не исполнился, сделками не считаются.
- */
-export function testTrade(entryId: string, p: TestPos): Trade | null {
-  if (!posFilled(p)) return null
-  const risk = Math.abs(p.entry - p.stop)
-  if (!risk) return null
-  const done = posDone(p)
-  const qty = 1 / risk
-  return {
-    id: `${TESTS}:${entryId}-${p.id}`,
-    acct: TESTS,
-    sym: p.ref.symbol,
-    side: p.side === 'long' ? 1 : -1,
-    open: (p.ft ?? p.t) * 1000,
-    close: done ? Math.max(p.xt ?? p.t2, p.ft ?? p.t) * 1000 : 0,
-    entry: p.entry,
-    exit: done ? (p.xp ?? 0) : 0,
-    qty,
-    vol: p.entry * qty * (done ? 2 : 1),
-    gross: done ? (p.r ?? 0) : 0,
-    fee: 0,
-    funding: 0,
-    fills: done ? 2 : 1,
-  }
-}
-
-/** Сделки журнала тестов — из всех записей; одна и та же позиция из двух записей считается один раз */
-function rebuildTrades() {
-  const byPos = new Map<string, Trade>()
-  for (const e of Object.values(tests).sort((a, b) => a.at - b.at)) {
-    for (const p of e.list) {
-      const tr = testTrade(e.id, p)
-      // позицию могли сохранить ещё раз в другой записи — берётся более поздняя
-      if (tr) byPos.set(`${p.ref.symbol}|${p.id}|${p.t}|${p.entry}`, tr)
-    }
-  }
-  trades[TESTS] = [...byPos.values()].sort((a, b) => a.open - b.open)
+/** Позиции сохранённых графиков — записи журналов тестов: сверяем, когда записи появились или изменились */
+function syncBooks() {
+  let changed = false
+  for (const e of Object.values(tests)) if (syncSceneEntries(e, (sec) => dayInTz(sec, chartTz()), t('Тесты'))) changed = true
+  if (changed) evaluateTests()
 }
 
 async function reload() {
@@ -122,7 +93,7 @@ async function reload() {
   state.rev++
 }
 
-watch(tests, rebuildTrades, { deep: true })
+watch(tests, syncBooks, { deep: true })
 
 export async function initTests() {
   const saved = await kvGet<Record<string, number>>('testsGone')
@@ -145,6 +116,7 @@ export async function initTests() {
           delete shots[id]
           void deleteTest(id)
         }
+        dropSceneEntries(id)
         gone[id] = gone[id] ?? Date.now()
         void kvSet('testsGone', { ...gone })
         return
@@ -174,11 +146,19 @@ export function removeTest(id: string) {
   gone[id] = Date.now()
   void kvSet('testsGone', { ...gone })
   void deleteTest(id)
+  dropSceneEntries(id)
   state.rev++
 }
 
-/** Итог записи: сколько её позиций закрылось и что они дали в R */
+/** Итог сохранённых графиков: сколько их позиций закрылось и что они дали в R — по записям журнала тестов */
 export function entryResult(e: TestEntry): { done: number; r: number } {
-  const done = e.list.filter(posDone)
-  return { done: done.length, r: done.reduce((sum, p) => sum + (p.r ?? 0), 0) }
+  let done = 0
+  let r = 0
+  for (const p of e.list) {
+    const res = entryOfPos(e.id, p.id)?.res
+    if (!isFilled(res) || res.st === 'open') continue
+    done++
+    r += res.r
+  }
+  return { done, r }
 }

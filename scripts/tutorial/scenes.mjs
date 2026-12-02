@@ -859,8 +859,8 @@ async function chapters8to11(d) {
 
   await d.say(
     ru(
-      'Кнопка с колбой сохраняет графики в журнал тестов: раскладку, место и масштаб каждого окна, уровни, позицию и тексты. В журнале сделок, в разделе «Тесты», запись открывается на графике так же, как была сохранена, и там же виден итог тестов в R.',
-      'The flask button saves the charts to the test journal: the layout, each window’s place and scale, levels, the position and texts. In the trade journal, under Tests, an entry opens on the chart exactly as it was saved, and the total of the tests in R is shown there.',
+      'Кнопка с колбой сохраняет графики в журнал тестов: раскладку, место и масштаб каждого окна, уровни, позиции и тексты. Позиции становятся записями журнала, а в журнале сделок, в разделе «Тесты», график открывается так же, как был сохранён, и там же виден итог в R.',
+      'The flask button saves the charts to the test journal: the layout, each window’s place and scale, levels, positions and texts. The positions become journal entries, and in the trade journal, under Tests, the chart opens exactly as it was saved, with the result in R shown there.',
     ),
     async () => {
       await d.click(title(d, 'В журнал тестов: сохранить графики с уровнями и позицией'))
@@ -1009,6 +1009,96 @@ async function chapters12to15(d) {
     async () => {
       await d.hover('.al-form .notify-cta, .al-form .hint >> nth=-1')
       await d.sleep(900)
+    },
+  )
+
+  // Журнал тестов по дням и симулятор (вкладка «Журнал» боковой панели). Реплики идут в главе
+  // оповещений: симулятор останавливается именно ими. При следующей записи — возможно, отдельной главой.
+  await d.say(
+    ru(
+      'Рядом с оповещениями — вкладка «Журнал», её открывает Alt+X. Это журнал тестов по дням: вставьте список строк «дата, монета, направление, уровень» — и каждая станет записью своего дня.',
+      'Next to alerts is the Journal tab, opened with Alt+X. It is the test journal by day: paste a list of “date, coin, side, level” lines and each becomes an entry of its day.',
+    ),
+    async () => {
+      await page.keyboard.press('Alt+KeyX')
+      await d.sleep(700)
+      const day = new Date(Date.now() - 2 * 86_400_000)
+      const date = `${String(day.getUTCDate()).padStart(2, '0')}.${String(day.getUTCMonth() + 1).padStart(2, '0')}.${day.getUTCFullYear()}`
+      const price = await page.evaluate(async () => (await import('/src/chart/registry.ts')).chartAt(0)?.bars.at(-1)?.close ?? 0)
+      const sym = await page.evaluate(async () => (await import('/src/stores/app.ts')).activePane.value.symbol.symbol)
+      await page.evaluate(
+        (text) => {
+          const dt = new DataTransfer()
+          dt.setData('text/plain', text)
+          document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true }))
+        },
+        `${date} #${sym} Long ${price}\n${date} #ETHUSDT Short 1\n${date} #SOLUSDT Long 1`,
+      )
+      await d.sleep(1200)
+      await d.hover('.jp-day')
+    },
+  )
+  await d.say(
+    ru(
+      'Строка открывает монету на графике в этот день, а сама запись рисуется позицией. В строке — исход и «ход»: сколько рисков цена прошла в сторону сделки, пока не выбила стоп.',
+      'A row opens the coin on the chart on that day, and the entry is drawn as a position. The row shows the outcome and the “run”: how many risks price travelled in the trade’s favour before hitting the stop.',
+    ),
+    async () => {
+      await d.click('.jp-row >> nth=0')
+      await d.sleep(1800)
+      await d.hover('.jp-row >> nth=0')
+      await d.sleep(600)
+    },
+  )
+  await d.say(
+    ru(
+      'Позицию с графика в журнал тестов отправляет колба на её панели. Журналов может быть несколько: одну ситуацию ведут сразу в двух, а раздел «Тесты» журнала сделок сравнивает результаты.',
+      'The flask on a position’s bar sends it to the test journal. There can be several journals: keep one situation in two at once, and the Tests section of the trading journal compares the results.',
+    ),
+    async () => {
+      await d.click('.jp-row .jp-more >> nth=0')
+      await d.sleep(1200)
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
+      await d.sleep(300)
+    },
+  )
+  await d.say(
+    ru(
+      '«Симулятор дня» проигрывает выбранный день заново — сразу во всех окнах и по всему списку. Скорость — день за 30, 60 или 120 минут либо по свечам; Alt+X — пуск и пауза, Alt+N — шаг на свечу.',
+      'The Day simulator replays the chosen day in all panes and across the whole list at once. Speed is a day in 30, 60 or 120 minutes, or by candles; Alt+X plays and pauses, Alt+N steps one candle.',
+    ),
+    async () => {
+      await d.click('.jp-start')
+      await d.sleep(2500)
+      for (let i = 0; i < 6; i++) {
+        await page.keyboard.press('Alt+KeyN')
+        await d.sleep(350)
+      }
+      await d.hover('.jp-speed')
+      await d.sleep(600)
+    },
+  )
+  await d.say(
+    ru(
+      'Оповещение в симуляторе — учебное: когда цена дойдёт до уровня, проигрывание остановится, строка подсветится, а кнопка «Открыть график» покажет монету. Крестик возвращает графики к текущей цене.',
+      'An alert in the simulator is a practice one: when price reaches the level the replay pauses, the row lights up, and “Open chart” shows the coin. The cross returns the charts to the current price.',
+    ),
+    async () => {
+      await d.click(await inChart(d, 0, 0.6, 0.35), 0.5, 0.5, { button: 'right' })
+      await d.sleep(700)
+      await d.click('.ctx-menu .menu-item >> nth=0')
+      await d.sleep(500)
+      await page.keyboard.press('Alt+KeyX')
+      await d.sleep(3500)
+      await page.keyboard.press('Alt+KeyX')
+      await d.hover('.jp-ctl')
+      await d.click('[data-test="sim-stop"]')
+      await d.sleep(1500)
+      await page.evaluate(async () => {
+        const { tests } = await import('/src/stores/tests.ts')
+        tests.entries.splice(0)
+      })
     },
   )
 

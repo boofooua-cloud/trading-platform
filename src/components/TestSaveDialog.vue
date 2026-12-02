@@ -10,6 +10,8 @@ import { fmtPrice, precisionOf } from '../lib/format'
 import { symbolKey } from '../types'
 import { learn } from '../stores/tips'
 import { locale, t } from '../lib/i18n'
+import { dayInTz } from '../lib/tzoffset'
+import { defaultBook, ensureBook, evaluateTests, syncSceneEntries, tests } from '../stores/tests'
 
 /**
  * «В журнал тестов»: графики как они стоят сейчас — раскладка, место и масштаб каждого окна, уровни,
@@ -31,6 +33,8 @@ const text = ref('')
 /** открыта запись журнала: обновить её или сохранить новой */
 const update = ref(!!current)
 const saved = ref(false)
+/** журнал тестов, в котором ведутся позиции записи */
+const bookId = ref(defaultBook.value?.id ?? '')
 const busy = ref(false)
 const input = ref<HTMLInputElement>()
 
@@ -52,6 +56,7 @@ onMounted(async () => {
     if (old) {
       tags.value = old.tags.join(', ')
       text.value = old.text
+      if (old.book && tests.books.some((b) => b.id === old.book)) bookId.value = old.book
     } else update.value = false
   }
   nextTick(() => input.value?.select())
@@ -70,6 +75,7 @@ async function save() {
     text: text.value.slice(0, 8000),
     tags: [...new Set(tags.value.split(/[,;#\n]+/).map((x) => x.trim().slice(0, 32)).filter(Boolean))].slice(0, 12),
     ref: ref0,
+    book: (tests.books.find((b) => b.id === bookId.value) ?? ensureBook(t('Тесты'))).id,
     list,
     scene: captureScene(),
   }
@@ -78,6 +84,8 @@ async function save() {
     // запись могла не лечь в базу (приватный режим, запрет) — проверяем чтением
     if (!(await loadTest(entry.id))) throw new Error('not saved')
     app.testEntry = { id: entry.id, title: entry.title }
+    // позиции записи — записи журнала тестов: исход и ход цены считаются по свечам
+    if (syncSceneEntries(entry, (sec) => dayInTz(sec, app.view.tz), t('Тесты'))) evaluateTests()
     saved.value = true
     learn('test-journal')
   } catch {
@@ -117,6 +125,12 @@ async function save() {
         <button type="button" role="radio" :aria-checked="!update" :class="{ on: !update }" @click="update = false">{{ t('Новая запись') }}</button>
       </div>
 
+      <template v-if="tests.books.length > 1">
+        <label class="ts-l" for="ts-book">{{ t('Журнал тестов') }}</label>
+        <select id="ts-book" v-model="bookId" class="field" data-test="ts-book">
+          <option v-for="b in tests.books" :key="b.id" :value="b.id">{{ b.name }}{{ b.id === tests.def ? ' ★' : '' }}</option>
+        </select>
+      </template>
       <label class="ts-l" for="ts-title">{{ t('Название') }}</label>
       <input id="ts-title" ref="input" v-model="title" class="field" maxlength="120" autocomplete="off" />
       <label class="ts-l" for="ts-tags">{{ t('Метки через запятую') }}</label>

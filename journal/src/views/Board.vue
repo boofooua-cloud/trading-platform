@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
+import AccountChips from '../components/AccountChips.vue'
 import Icon from '../../../src/components/Icon.vue'
 import AddWidget from '../components/AddWidget.vue'
 import FilterDialog from '../components/FilterDialog.vue'
@@ -159,12 +160,13 @@ async function copyShare() {
 }
 
 function toggleAccount(id: string) {
-  const set = new Set(board.value.accounts.length ? board.value.accounts : state.accounts.map((a) => a.id))
+  const set = new Set(state.accounts.map((a) => a.id).filter(accountOn))
   if (set.has(id)) set.delete(id)
   else set.add(id)
   board.value.accounts = set.size === state.accounts.length || !set.size ? [] : [...set]
 }
-const accountOn = (id: string) => !board.value.accounts.length || board.value.accounts.includes(id)
+/** без своего выбора доска показывает то, что отмечено в шапке */
+const accountOn = (id: string) => (board.value.accounts.length ? board.value.accounts : prefs.accounts.length ? prefs.accounts : [id]).includes(id)
 
 // ---------- переходы в список сделок ----------
 
@@ -210,7 +212,9 @@ function openFiltered(patch: Record<string, unknown>) {
         <Icon name="filter" :size="16" /> {{ filterN ? plural(filterN, ['условие', 'условия', 'условий'], ['filter', 'filters']) : t('Фильтры') }}
       </button>
 
-      <div v-if="state.accounts.length > 1" class="acct-chips" role="group" :aria-label="t('Счета')">
+      <!-- в режиме «Тесты» у досок общий выбор журналов тестов -->
+      <AccountChips v-if="prefs.tests" />
+      <div v-else-if="state.accounts.length > 1" class="acct-chips" role="group" :aria-label="t('Счета')">
         <button v-for="a in state.accounts" :key="a.id" class="achip" :class="{ on: accountOn(a.id) }" :aria-pressed="accountOn(a.id)" @click="toggleAccount(a.id)">
           <i class="ex" :class="a.exchange" :title="EXCHANGES.find((x) => x.id === a.exchange)?.name" />{{ a.label }}
         </button>

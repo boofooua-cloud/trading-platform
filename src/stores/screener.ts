@@ -6,6 +6,8 @@ import { adapters, loadSymbols, withUsdVolume, type SymbolVolume } from '../exch
 import { loadKinds, type AssetKind } from '../exchanges/tradfi'
 import { app, activePane, isPhone, setSymbol } from './app'
 import { visibleItems } from './watchlist'
+import { dayItems, stepItem } from './journalDay'
+import { sim } from './sim'
 
 export type SortKey = 'volume' | 'change' | 'price' | 'symbol'
 
@@ -157,12 +159,14 @@ export function startAutoRefresh(): () => void {
  * Список, по которому листаются монеты: тот, что сейчас открыт (отбор или списки наблюдения).
  * На телефоне рядом с графиком списка не видно — там это вкладка, которую открывали последней.
  */
-export const stepSource = computed<'screener' | 'watchlist'>(() => {
+export const stepSource = computed<'screener' | 'watchlist' | 'journal'>(() => {
+  // открыт день журнала (или идёт симуляция) — листаются его записи
+  if (dayItems.value.length && (sim.on || (isPhone.value ? app.mobileTab === 'journal' : app.panelOpen && app.panel === 'journal'))) return 'journal'
   const tab = isPhone.value ? (app.mobileTab === 'screener' || app.mobileTab === 'watchlist' ? app.mobileTab : app.listTab) : app.panel
   // отбор ещё не загружали — листать по нему нечего
   return tab === 'screener' && (!isPhone.value || view.value.length) ? 'screener' : 'watchlist'
 })
-const stepList = computed<SymbolRef[]>(() => (stepSource.value === 'screener' ? view.value : visibleItems.value))
+const stepList = computed<SymbolRef[]>(() => (stepSource.value === 'journal' ? dayItems.value.map((x) => x.ref) : stepSource.value === 'screener' ? view.value : visibleItems.value))
 
 /** Где открытая монета стоит в этом списке и какие монеты рядом с ней */
 export const stepInfo = computed(() => {
@@ -175,6 +179,8 @@ export const stepInfo = computed(() => {
 
 /** Следующий/предыдущий инструмент списка */
 export function stepSymbol(step: number) {
+  // у записей журнала одна монета может встречаться дважды, и у каждой свой день — листает журнал
+  if (stepSource.value === 'journal') return stepItem(step)
   const list = stepList.value
   if (!list.length) return
   const cur = list.findIndex((r) => sameSymbol(r, activePane.value.symbol))

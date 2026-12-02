@@ -1,10 +1,17 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+// хранилище журналов тестов рассчитано на браузер: здесь ему хватает пустых событий окна
+vi.hoisted(() => {
+  const g = globalThis as Record<string, unknown>
+  g.window ??= Object.assign(g, { addEventListener() {}, removeEventListener() {} })
+})
 import { armState, REPEAT_GAP_MS, stepAlert, type AlertRule } from '../src/lib/alertRules'
 import { firedToMark, outgoing } from '../src/lib/notify'
 import type { PriceAlert } from '../src/stores/alerts'
 import { decodeTrade, drawingVisible, encodeTrade, planOk, rrOf, type TestPos, type TradeView } from '../src/lib/scene'
 import type { Drawing } from '../src/stores/drawings'
-import { testTrade } from '../journal/src/store/tests'
+import { tradeOfEntry } from '../journal/src/store/testbooks'
+import { syncSceneEntries, tests } from '../src/stores/tests'
 import { netOf } from '../journal/src/core/types'
 
 const NOW = 1_800_000_000_000
@@ -130,16 +137,33 @@ describe('журнал тестов', () => {
     expect(drawingVisible(d('text', [[5, 5]], { pin: { x: 0.1, y: 0.1 } }), box)).toBe(true)
   })
 
-  it('позиция становится сделкой журнала с результатом в R', () => {
-    const pos: TestPos = { id: 'p1', ref: { exchange: 'bybit', market: 'futures', symbol: 'ETHUSDT' }, side: 'short', entry: 3000, stop: 3100, target: 2700, t: 1000, t2: 9000, status: 'tp', r: 3, ft: 1200, xt: 5000, xp: 2700 }
-    const tr = testTrade('e1', pos)!
-    expect(tr).toMatchObject({ id: 'tests:e1-p1', acct: 'tests', sym: 'ETHUSDT', side: -1, open: 1_200_000, close: 5_000_000, entry: 3000, exit: 2700 })
+  it('позиции сохранённых графиков — записи журнала тестов, а те — сделки журнала с результатом в R', () => {
+    const pos: TestPos = { id: 'p1', ref: { exchange: 'bybit', market: 'futures', symbol: 'ETHUSDT' }, side: 'short', entry: 3000, stop: 3100, target: 2700, t: 1000, t2: 9000 }
+    const scene = { id: 'e1', at: 5, title: '', text: '', tags: [], ref: pos.ref, list: [pos], scene: {} as never }
+    const dayOf = () => '2026-11-29'
+    expect(syncSceneEntries(scene, dayOf, 'Тесты')).toBe(true)
+    // повторная сверка ничего не меняет; запись лежит в журнале по умолчанию и помнит свою сцену
+    expect(syncSceneEntries(scene, dayOf, 'Тесты')).toBe(false)
+    const book = tests.books[0]
+    const e = tests.entries.find((x) => x.sc === 'e1')!
+    expect(e).toMatchObject({ id: 'e1-p1', book: book.id, ex: 'bybit', sym: 'ETHUSDT', side: -1, entry: 3000, stop: 3100, target: 2700, t: 1000, until: 9000, dr: 'p1' })
+
+    const res = (st: 'tp' | 'sl' | 'open' | 'missed', r: number) => ({ st, r, fill: st === 'missed' ? undefined : 1200, exit: 5000, px: st === 'sl' ? 3100 : 2700, peak: 3, dd: 0, done: true, upto: 0, k: '', at: 1 })
+    const tr = tradeOfEntry({ ...e, res: res('tp', 3) }, book)!
+    expect(tr).toMatchObject({ acct: 'tj_' + book.id, sym: 'ETHUSDT', side: -1, open: 1_200_000, close: 5_000_000, entry: 3000, exit: 2700 })
+    expect(tr.id.endsWith(':e1-p1')).toBe(true)
     expect(netOf(tr)).toBe(3)
     // по ценам выходит то же: объём — единица на риск
     expect((tr.exit - tr.entry) * tr.side * tr.qty).toBeCloseTo(3)
-    expect(netOf(testTrade('e1', { ...pos, status: 'sl', r: -1, xp: 3100 })!)).toBe(-1)
-    expect(testTrade('e1', { ...pos, status: 'open', r: 0.4 })).toMatchObject({ close: 0, gross: 0 })
-    expect(testTrade('e1', { ...pos, status: 'missed', r: 0 })).toBe(null)
-    expect(testTrade('e1', { ...pos, status: 'pending', r: 0 })).toBe(null)
+    expect(netOf(tradeOfEntry({ ...e, res: res('sl', -1) }, book)!)).toBe(-1)
+    expect(tradeOfEntry({ ...e, res: res('open', 0.4) }, book)).toMatchObject({ close: 0, gross: 0 })
+    expect(tradeOfEntry({ ...e, res: res('missed', 0) }, book)).toBe(null)
+    expect(tradeOfEntry(e, book)).toBe(null)
+
+    // позицию подвинули и сохранили заново — запись обновилась; убрали из сцены — запись ушла
+    expect(syncSceneEntries({ ...scene, list: [{ ...pos, stop: 3050 }] }, dayOf, 'Тесты')).toBe(true)
+    expect(tests.entries.find((x) => x.sc === 'e1')!.stop).toBe(3050)
+    expect(syncSceneEntries({ ...scene, list: [] }, dayOf, 'Тесты')).toBe(true)
+    expect(tests.entries.some((x) => x.sc === 'e1')).toBe(false)
   })
 })

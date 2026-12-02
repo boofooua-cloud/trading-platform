@@ -135,6 +135,8 @@ function rayEnd(a: XY, b: XY, w: number, h: number): XY {
 export class DrawingsLayer {
   /** Рисунки текущего инструмента (реактивный массив из хранилища) */
   list: Drawing[] = []
+  /** «Призраки»: сделки дня журнала. Рисуются как обычные рисунки, но их нельзя выбрать и сдвинуть */
+  private ghosts: Drawing[] = []
   readonly selectedId = computed(() => (selection.value?.pane === this.host.paneIndex ? selection.value.id : null))
   /** Позиция выбранного рисунка на экране — для панели действий */
   readonly anchor = shallowRef<XY | null>(null)
@@ -277,6 +279,12 @@ export class DrawingsLayer {
     this.draft = null
     this.measure = null
     this.hoverId = null
+    this.redraw()
+  }
+
+  setGhosts(list: Drawing[]) {
+    if (!list.length && !this.ghosts.length) return
+    this.ghosts = list
     this.redraw()
   }
 
@@ -1316,6 +1324,8 @@ export class DrawingsLayer {
     ctx.save()
     ctx.font = font()
     ctx.lineJoin = 'round'
+    // сделки журнала видны и при скрытых рисунках: их включают и выключают панелью «Журнал»
+    if (!s.key) for (const d of this.ghosts) this.drawOne(ctx, d, w, h, false, false)
     if (!app.drawingsHidden) {
       for (const d of this.list) {
         if (!this.onSurface(d, s) || !this.shown(d)) continue

@@ -88,6 +88,7 @@ loadStars()
           :label="t('Части tvx')"
         />
         <button class="menu-item" :disabled="refreshing" @click="refreshAll(), close()"><Icon name="refresh" :size="16" />{{ t('Обновить данные') }}</button>
+        <button class="menu-item" @click="(app.mobileTab = 'journal'), close()"><Icon name="flask" :size="16" />{{ t('Журнал по дням и симулятор') }}</button>
         <button class="menu-item" @click="(app.tutorialOpen = true), close()"><Icon name="learn" :size="16" />{{ t('Обучение: видео-обзор') }}</button>
         <button class="menu-item" @click="toggleTips(), close()"><Icon name="bulb" :size="16" />{{ t('Подсказка дня') }}</button>
         <button class="menu-item donate" @click="(app.donateOpen = true), close()"><Icon name="heart" :size="16" />{{ t('Поддержать проект') }}</button>

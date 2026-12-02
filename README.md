@@ -119,6 +119,13 @@ history into statistics — with no server and no sign-up, in the same spirit as
   violation in history and a backtest — what the result would have been had the rules been followed — plus tuning of
   a limit over a range of values. The journal does not place orders or stop trading.
 - **Notes.** Free-form notes with tags, synced like everything else.
+- **Test journals.** Paper trades: paste a list like `29.11.2026 #SSVUSDT Short 2,493` and the journal checks against
+  candles whether each trade filled and how it ended, and tracks the **max run** — how many risks price travelled
+  in the trade's favour before hitting the stop, even after the target. A "what if the target were different" table
+  shows which target would have paid the most. Keep several journals with their own rules, put one situation into
+  two of them and compare. The flask button in the terminal saves the whole chart — layout, levels and positions —
+  to a journal, and the Tests · R switch shows the journals with the same boards, list and calendar. In the terminal, the Journal tab lists a day's entries, draws them on the chart, and a
+  **day simulator** replays that day across all charts at once, with practice alerts that pause the replay.
 
 <img src="docs/screenshots/journal-edit.png" alt="A dashboard in customize mode: drag handles, settings and resize corners on each widget" width="100%" />
 
