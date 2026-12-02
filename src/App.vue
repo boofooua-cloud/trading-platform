@@ -26,6 +26,8 @@ import './stores/cloud'
 import { copyAll, snapshotAll } from './chart/snapshot'
 import { refreshAll } from './chart/refresh'
 import { parseSetup } from './lib/setup'
+import { comboOf } from './lib/tips'
+import { learn, learnCombo, startTips, tips } from './stores/tips'
 
 // Диалоги нужны не сразу — грузим их код по первому открытию
 const SymbolSearch = defineAsyncComponent(() => import('./components/SymbolSearch.vue'))
@@ -42,6 +44,7 @@ const Dashboard = defineAsyncComponent(() => import('./components/Dashboard.vue'
 const TutorialDialog = defineAsyncComponent(() => import('./components/TutorialDialog.vue'))
 const DonateDialog = defineAsyncComponent(() => import('./components/DonateDialog.vue'))
 const OnboardingDialog = defineAsyncComponent(() => import('./components/OnboardingDialog.vue'))
+const TipCard = defineAsyncComponent(() => import('./components/TipCard.vue'))
 
 // сменили язык — стандартные списки и чеклист, которые пользователь не менял, переходят на новый язык
 watch(
@@ -218,7 +221,10 @@ function onPlain(e: KeyboardEvent): boolean {
     stepSymbol(e.code === 'ArrowUp' ? -1 : 1)
     return true
   }
-  if (nudgeSelected(e)) return true
+  if (nudgeSelected(e)) {
+    learn('nudge')
+    return true
+  }
   switch (e.code) {
     case 'Escape':
       if (app.tool !== 'cursor') app.tool = 'cursor'
@@ -337,11 +343,14 @@ function onKey(e: KeyboardEvent) {
   if (e.ctrlKey || e.metaKey) handled = onCtrl(e)
   else if (e.altKey) handled = onAlt(e)
   else handled = onPlain(e)
+  // приёмом уже пользуются — подсказку дня о нём показывать незачем
+  if (handled) learnCombo(comboOf(e))
 
   if (!handled && ch && !e.shiftKey) {
     // буква открывает поиск инструмента, цифра — выбор интервала (а если это начало тикера — тоже поиск)
     if (/[A-Z]/.test(ch)) openSearch(ch)
     else app.intervalInput = { text: ch }
+    learn(/[A-Z]/.test(ch) ? 'search' : 'interval')
     handled = true
   }
   if (handled) e.preventDefault()
@@ -385,6 +394,7 @@ function openFromUrl() {
 
 onMounted(() => {
   scheduleDonatePulse()
+  startTips()
   openFromUrl()
   // ссылку могли открыть в уже работающем приложении — тогда меняется только часть адреса после решётки
   window.addEventListener('hashchange', openFromUrl)
@@ -440,6 +450,9 @@ onBeforeUnmount(() => {
     <OnboardingDialog v-if="app.onboardingOpen" />
     <Dashboard v-if="app.dashboardOpen" />
     <ScreenerFilterDialog v-if="app.screenerFilterOpen" />
+    <Transition name="tip">
+      <TipCard v-if="tips.current" />
+    </Transition>
     <Toasts />
   </div>
 </template>

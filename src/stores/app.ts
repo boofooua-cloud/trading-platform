@@ -385,6 +385,8 @@ export const app = reactive({
   screenerFilterOpen: false,
   syncOpen: false,
   tutorialOpen: false,
+  /** часть видео-обзора, с которой открыть «Обучение» (из подсказки дня); null — с начала */
+  tutorialChapter: null as number | null,
   donateOpen: false,
   onboardingOpen: firstRun,
   /** код синхронизации, пришедший по ссылке: окно синхронизации откроется с ним */

@@ -1,3 +1,4 @@
+import { learn } from '../stores/tips'
 import type { IChartApi, IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesApi, ISeriesPrimitive, ISeriesPrimitiveAxisView, Logical, SeriesType, Time } from 'lightweight-charts'
 import { computed, shallowRef, watch } from 'vue'
 import type { Bar } from '../types'
@@ -873,6 +874,7 @@ export class DrawingsLayer {
       this.lockScroll(true)
       window.addEventListener('pointerup', () => this.lockScroll(false), { once: true })
       app.tool = 'measure'
+      learn('ruler')
       this.draft = this.newDrawing('measure', [pt, { ...pt }], at.s.key)
       this.redraw()
       return
@@ -913,7 +915,9 @@ export class DrawingsLayer {
       if (Math.hypot(dx, dy) < 3) return
       g.moved = true
       checkpoint()
+      if (this.shiftHeld) learn('no-magnet')
       if (g.copy) {
+        learn('copy-drag')
         const clone: Drawing = { ...JSON.parse(JSON.stringify(g.d)), id: uid() }
         this.list.push(clone)
         g.d = this.list[this.list.length - 1]
