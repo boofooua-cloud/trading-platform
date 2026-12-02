@@ -48,6 +48,7 @@ export default {
   'Telegram: подключено': 'Telegram: connected',
   'Пуш-уведомления: включены': 'Push notifications: on',
   'Получать оповещения в Telegram или пушами': 'Get alerts in Telegram or as push notifications',
-  ' — даже когда терминал закрыт.': ', even when the terminal is closed.',
+  'Сигнал придёт, даже когда терминал закрыт. Настройка — минута.': 'The signal arrives even when the terminal is closed. Takes a minute to set up.',
+  'Настроить уведомления': 'Notification settings',
   'уведомление не придёт': 'no notification',
 }

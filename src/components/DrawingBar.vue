@@ -17,6 +17,15 @@ const d = computed(() => props.layer.selected())
 const styled = computed(() => !!d.value && hasLineStyle(d.value.type))
 const position = computed(() => !!d.value && isPosition(d.value.type) && d.value.pts.length >= 3)
 const isText = computed(() => d.value?.type === 'text')
+/** Поля цены у линий: у горизонтальных — одна цена, у наклонных, прямоугольника и Фибоначчи — по точкам */
+const priceFields = computed<{ index: number; label: string }[]>(() => {
+  const cur = d.value
+  if (!cur) return []
+  if (cur.type === 'hline' || cur.type === 'hray' || cur.type === 'cross') return cur.pts.length ? [{ index: 0, label: 'Цена' }] : []
+  if (cur.type === 'trend' || cur.type === 'ray' || cur.type === 'rect' || cur.type === 'fib')
+    return cur.pts.length >= 2 ? [{ index: 0, label: 'Цена 1' }, { index: 1, label: 'Цена 2' }] : []
+  return []
+})
 // цвет выбирается и у линий, и у текста
 const colored = computed(() => styled.value || isText.value)
 // Где стоит панель. Она рисуется поверх всего приложения (в body), поэтому может выходить за край
@@ -145,6 +154,15 @@ function setPrice(index: 0 | 1 | 2, e: Event) {
   }
 }
 
+/** Цена точки линии числом */
+function setLinePrice(index: number, e: Event) {
+  const cur = d.value
+  const input = e.target as HTMLInputElement
+  if (!cur) return
+  const v = parseFloat(input.value.replace(',', '.').replace(/\s/g, ''))
+  if (!props.layer.setPointPrice(index, +v.toFixed(props.precision))) input.value = fmt(cur.pts[index].p)
+}
+
 /** Вписали R/R: цель встаёт на столько рисков от входа; число запоминается для новых позиций */
 function setRR(e: Event) {
   const cur = d.value
@@ -222,6 +240,13 @@ function duplicate() {
       />
       <label class="swatch custom" :title="t('Свой цвет')">
         <input type="color" :value="d.color" @change="layer.setStyle({ color: ($event.target as HTMLInputElement).value })" />
+      </label>
+    </div>
+
+    <div v-if="priceFields.length" class="row prices">
+      <label v-for="f in priceFields" :key="f.index" :title="t('Впишите цену и нажмите Enter')">
+        <span>{{ t(f.label) }}</span>
+        <input class="field" inputmode="decimal" :value="fmt(d.pts[f.index].p)" @change="setLinePrice(f.index, $event)" @keydown.enter="blur" />
       </label>
     </div>
 

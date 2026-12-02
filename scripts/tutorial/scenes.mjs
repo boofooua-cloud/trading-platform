@@ -252,18 +252,19 @@ export async function desktop(d) {
   )
   await d.say(
     ru(
-      'Alt+Enter разворачивает активное окно на весь экран и возвращает раскладку. Alt+G переносит все окна к нужной дате, а стрелка справа внизу — обратно к текущей цене.',
-      'Alt+Enter maximizes the active window and restores the layout. Alt+G jumps all windows to a date, and the arrow at the bottom right brings you back to the current price.',
+      'Alt+Enter разворачивает активное окно на весь экран и возвращает раскладку. Кнопка с календарём под графиком или Alt+G переносит все окна к нужной дате — на любом интервале, хоть пятиминутки годичной давности. Стрелка справа внизу возвращает к текущей цене.',
+      'Alt+Enter maximizes the active window and restores the layout. The calendar button under the chart or Alt+G jumps all windows to a date on any interval, even five-minute candles from a year ago. The arrow at the bottom right brings you back to the current price.',
     ),
     async () => {
       await d.keys('Alt+Enter')
       await d.sleep(1200)
       await d.keys('Alt+Enter')
       await d.sleep(600)
-      await d.keys('Alt+g', 'Alt+G')
+      await d.click(`${pane(0)} .pane-tools ${title(d, 'Перейти к дате (Alt+G)')}`)
       const day = new Date(Date.now() - 6 * 86400e3)
-      const v = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}T12:00`
-      await d.page.locator('.gt input').fill(v)
+      const v = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
+      await d.page.locator('.gt input[type=date]').fill(v)
+      await d.page.locator('.gt input[type=time]').fill('12:00')
       await d.sleep(700)
       await d.click('.gt .btn.primary')
       await d.sleep(1800)
@@ -452,6 +453,17 @@ async function chapters4to7(d) {
   )
   await d.say(
     ru(
+      'Добавить монету в список можно и прямо с графика: кнопка рядом с её названием показывает, в каких она списках, и открывает выбор списка и направления. Стрелки вверх и вниз листают монеты списка.',
+      'You can add a coin to a list right from the chart: the button next to its name shows which lists it is in and opens the list and direction picker. The up and down arrows step through the list.',
+    ),
+    async () => {
+      await d.click(`${pane(0)} .legend-list-btn`)
+      await d.sleep(900)
+      await d.keys('Escape')
+    },
+  )
+  await d.say(
+    ru(
       'Переключатель наверху — фильтр по направлению. Рядом: поделиться списком, вставка монет из буфера, столбцы и новый список.',
       'The switch at the top filters by direction. Next to it: share the list, paste coins from the clipboard, columns, and a new list.',
     ),
@@ -514,14 +526,15 @@ async function chapters4to7(d) {
   )
   await d.say(
     ru(
-      'Щелчок по линии открывает панель: цвет, толщина, вид, подпись. Панель можно унести за ручку куда удобно — даже за пределы графика.',
-      'Click the line to open its panel: color, width, style, label. Drag the panel by its grip wherever you like, even outside the chart.',
+      'Щелчок по линии открывает панель: цвет, цена числом, толщина, вид, подпись. Панель можно унести за ручку куда удобно — даже за пределы графика.',
+      'Click the line to open its panel: color, price as a number, width, style, label. Drag the panel by its grip wherever you like, even outside the chart.',
     ),
     async () => {
       await d.hover('.dbar')
       await d.click('.dbar .swatch >> nth=2')
-      await d.click('.dbar .row >> nth=1 >> .btn >> nth=1')
-      await d.click('.dbar .row >> nth=1 >> .btn >> nth=5')
+      await d.hover('.dbar .prices input >> nth=0')
+      await d.click('.dbar .row:not(.prices) >> nth=1 >> .btn >> nth=1')
+      await d.click('.dbar .row:not(.prices) >> nth=1 >> .btn >> nth=5')
       const g = await d.at('.dbar .grip')
       await d.drag(g, { x: g.x + 180, y: g.y + 140 }, 900)
       await d.dblclick('.dbar .grip')
@@ -960,11 +973,11 @@ async function chapters12to15(d) {
   )
   await d.say(
     ru(
-      'Чтобы оповещения приходили и при закрытом терминале, нажмите ссылку под полем цены: подключите Telegram или включите пуш-уведомления. Регистрация не нужна.',
-      'To get alerts even with the terminal closed, use the link under the price field: connect Telegram or turn on push notifications. No sign-up needed.',
+      'Чтобы оповещения приходили и при закрытом терминале, нажмите карточку под полем цены: подключите Telegram или включите пуш-уведомления. Регистрация не нужна.',
+      'To get alerts even with the terminal closed, click the card under the price field: connect Telegram or turn on push notifications. No sign-up needed.',
     ),
     async () => {
-      await d.hover('.al-form .hint >> nth=-1')
+      await d.hover('.al-form .notify-cta, .al-form .hint >> nth=-1')
       await d.sleep(900)
     },
   )

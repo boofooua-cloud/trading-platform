@@ -130,6 +130,10 @@ export default {
   'Такого интервала нет': 'No such interval',
   'Число — минуты, h — часы, D — день, W — неделя, M — месяц': 'Number: minutes, h: hours, D: day, W: week, M: month',
   'Перейти': 'Go',
+  'Дата': 'Date',
+  'Во всех окнах раскладки': 'In every pane of the layout',
+  'Время — как на шкале графика. Работает на любом интервале: свечи вокруг даты загрузятся сразу.': 'Time as on the chart axis. Works on any interval: candles around the date load right away.',
+  'Перейти к дате (Alt+G)': 'Go to date (Alt+G)',
   // SymbolSearch, SymbolStrip
   'Например, BTC или ETHUSDT': 'E.g. BTC or ETHUSDT',
   'Все биржи': 'All exchanges',
