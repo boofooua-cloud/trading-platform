@@ -99,14 +99,29 @@ ATR toolkit, screener, watchlists and alerts — no sign-up, no ads, no API keys
 
 ## Trading journal
 
-<img src="docs/screenshots/journal.png" alt="tvx journal: net PnL, cumulative PnL curve, win rate, profit factor, drawdown, open positions and PnL by day" width="100%" />
+<img src="docs/screenshots/journal.png" alt="tvx journal dashboard: net profit, win rate, profit factor, drawdown, cumulative profit, open positions, profit by day and by coin" width="100%" />
 
 **[tvx journal](https://gurmanalexander.github.io/trading-platform/journal/)** turns your Binance and Bybit futures
 history into statistics — with no server and no sign-up, in the same spirit as the terminal.
 
-- **What you see.** Net PnL and the cumulative curve, win rate, profit factor, average trade, max drawdown, fees and
-  funding, best and worst trade, PnL by day / weekday / entry hour / holding time / coin / long vs short, a calendar,
-  and the full list of trades with tags, notes and CSV export. Every trade opens on the tvx chart at its entry day.
+- **Dashboards you build yourself.** A grid of widgets you drag, resize and configure; as many dashboards as you
+  like, each with its own period, accounts and filters. The catalog has 97 ready widgets in ten sections — profit,
+  statistics, risk, balance, trades, time, tags, volume, fees — and each one is previewed on your own data before you
+  add it. Any metric can be combined with any breakdown (time, weekday, hour, session, coin, side, account, entry and
+  exit reasons, category, holding time, position size) and shown as a number, bars, line, area, ranking or table.
+  A widget can have its own period and filters; dashboards sync between devices and can be shared as text.
+- **Trades.** Configurable columns, sorting, filters (coins, side, result, tags, time in trade, size, weekday, hour),
+  totals and CSV export. Each trade has entry reasons, exit reasons, a category, a description and a conclusion, and
+  opens on the tvx chart at its entry day.
+- **Journal by period.** Month, week or day: totals compared with the previous period, PnL by day, a calendar and
+  a note for the period.
+- **Risk.** Your own limits (daily loss, loss per trade, trades per day, losses in a row), today's status, every
+  violation in history and a backtest — what the result would have been had the rules been followed — plus tuning of
+  a limit over a range of values. The journal does not place orders or stop trading.
+- **Notes.** Free-form notes with tags, synced like everything else.
+
+<img src="docs/screenshots/journal-edit.png" alt="A dashboard in customize mode: drag handles, settings and resize corners on each widget" width="100%" />
+
 - **How it connects.** Exchanges reject keyed requests sent straight from a web page, so the keys live in a small
   browser extension, **tvx bridge**. It signs read-only requests and hands the journal finished trades only.
 - **Works in the background.** While the browser is open, the bridge loads new trades by itself every few minutes —

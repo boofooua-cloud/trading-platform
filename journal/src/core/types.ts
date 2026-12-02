@@ -109,6 +109,14 @@ export interface Snapshot {
 
 /** Пометки пользователя к сделке */
 export interface Note {
+  /** причины входа */
   tags: string[]
+  /** описание: почему вошёл */
   text: string
+  /** причины выхода */
+  exits?: string[]
+  /** категория сделки */
+  cat?: string
+  /** вывод: что получилось и чему научила */
+  out?: string
 }

@@ -14,10 +14,19 @@ export interface Row {
   trades: number
   wins: number
 }
-const props = defineProps<{ items: Row[]; clickable?: boolean }>()
+const props = defineProps<{
+  items: Row[]
+  clickable?: boolean
+  /** как писать значение; по умолчанию — доллары со знаком */
+  fmt?: (v: number) => string
+  /** один цвет полос: показатель не «прибыль/убыток» */
+  neutral?: boolean
+}>()
+const show = (v: number) => (props.fmt ? props.fmt(v) : fmtMoney(v))
+const fin = (v: number) => (isFinite(v) ? v : 0)
 const emit = defineEmits<{ pick: [key: string] }>()
 
-const max = computed(() => Math.max(1e-9, ...props.items.map((r) => Math.abs(r.net))))
+const max = computed(() => Math.max(1e-9, ...props.items.map((r) => Math.abs(fin(r.net)))))
 const hasNeg = computed(() => props.items.some((r) => r.net < 0))
 const hasPos = computed(() => props.items.some((r) => r.net > 0))
 /** Где проходит ноль: посередине, если есть и прибыль, и убыток; иначе у края */
@@ -25,7 +34,7 @@ const zero = computed(() => (hasNeg.value && hasPos.value ? 50 : hasNeg.value ? 
 
 function style(r: Row) {
   const span = zero.value === 50 ? 50 : 100
-  const w = (Math.abs(r.net) / max.value) * span
+  const w = (Math.abs(fin(r.net)) / max.value) * span
   return r.net >= 0 ? { left: zero.value + '%', width: w + '%' } : { left: zero.value - w + '%', width: w + '%' }
 }
 const hint = (r: Row) =>
@@ -38,9 +47,9 @@ const hint = (r: Row) =>
       <span class="rw-label">{{ r.label }}</span>
       <span class="rw-track">
         <span class="rw-zero" :style="{ left: zero + '%' }" />
-        <span v-if="r.trades" class="rw-bar" :class="r.net >= 0 ? 'pos' : 'neg'" :style="style(r)" />
+        <span v-if="r.trades" class="rw-bar" :class="neutral ? 'neu' : r.net >= 0 ? 'pos' : 'neg'" :style="style(r)" />
       </span>
-      <span class="rw-val">{{ r.trades ? fmtMoney(r.net) : '—' }}</span>
+      <span class="rw-val">{{ r.trades ? show(r.net) : '—' }}</span>
       <span class="rw-n muted">{{ r.trades || '' }}</span>
     </li>
   </ul>
@@ -102,6 +111,10 @@ const hint = (r: Row) =>
 .rw-bar.neg {
   background: var(--down);
   border-radius: 4px 0 0 4px;
+}
+.rw-bar.neu {
+  background: var(--accent);
+  border-radius: 0 4px 4px 0;
 }
 .rw-val {
   text-align: right;

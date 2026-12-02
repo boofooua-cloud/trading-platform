@@ -6,6 +6,7 @@ import { EXCHANGES } from '../core/protocol'
 import { explainError } from '../lib/errors'
 import { fmtAgo, fmtDate } from '../lib/format'
 import { plural, t } from '../lib/i18n'
+import { settings } from '../store/extras'
 import { detectBridge, prefs, refresh, removeAccount, setDemo, state, trades } from '../store/journal'
 import { cloud } from '../store/sync'
 import { ui } from '../store/view'
@@ -129,6 +130,13 @@ const browser = ref<'chromium' | 'firefox' | 'safari'>(/Firefox\//.test(ua) ? 'f
         </select>
       </label>
       <p class="muted fine">{{ t('Binance отдаёт историю фьючерсов только за последние 3 месяца, Bybit — за 2 года. Всё загруженное остаётся в журнале навсегда.') }}</p>
+      <label class="depth week">
+        <span class="muted">{{ t('Неделя начинается') }}</span>
+        <select v-model.number="settings.weekStart" class="field sel">
+          <option :value="0">{{ t('с понедельника') }}</option>
+          <option :value="6">{{ t('с воскресенья') }}</option>
+        </select>
+      </label>
     </section>
 
     <section class="card two">
@@ -283,6 +291,9 @@ a.btn {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+.week {
+  margin-top: 10px;
 }
 .fine {
   margin: 8px 0 0;

@@ -442,7 +442,8 @@ onBeforeUnmount(() => {
 .app {
   display: flex;
   flex-direction: column;
-  height: 100dvh;
+  /* --app-h задаётся, только если браузер оставил странице устаревшие размеры (см. lib/viewport.ts) */
+  height: var(--app-h, 100dvh);
   /* что бы ни вылезло за край, страница не шире экрана: на планшете иначе справа пустая полоса */
   overflow: hidden;
   padding-left: env(safe-area-inset-left);
