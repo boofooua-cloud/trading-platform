@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
-import Icon from './Icon.vue'
 
 /**
  * Переключатель между двумя частями tvx — графиками (терминал) и журналом сделок.
@@ -8,6 +7,9 @@ import Icon from './Icon.vue'
  * Это разные сборки, поэтому вторая половина — обычная ссылка. Переключатель один на оба приложения
  * и стоит в них на одном месте (слева в шапке), чтобы было видно: у tvx две части и вот где между
  * ними переходят. Подписи передаёт приложение — у терминала и журнала свои словари.
+ *
+ * У каждой части — её логотип (те же рисунки, что в public/icon.svg и journal/public/icon.svg; здесь они
+ * повторены, потому что сборки раздельные и чужой файл значка при разработке недоступен).
  */
 const props = defineProps<{
   current: 'charts' | 'journal'
@@ -24,10 +26,7 @@ const props = defineProps<{
   block?: boolean
 }>()
 
-const ITEMS = [
-  { id: 'charts', icon: 'chart' },
-  { id: 'journal', icon: 'trendUp' },
-] as const
+const ITEMS = ['charts', 'journal'] as const
 
 const compact = ref(false)
 if (props.compactBelow) {
@@ -41,14 +40,36 @@ if (props.compactBelow) {
 
 <template>
   <nav class="psw" :class="{ compact, block }" :aria-label="label">
-    <template v-for="x in ITEMS" :key="x.id">
-      <span v-if="x.id === current" class="psw-i on" aria-current="page" :title="labels[x.id]">
-        <Icon :name="x.icon" :size="16" /><span class="psw-t">{{ labels[x.id] }}</span>
-      </span>
-      <a v-else class="psw-i" :href="href" :title="hint" :data-product="x.id">
-        <Icon :name="x.icon" :size="16" /><span class="psw-t">{{ labels[x.id] }}</span>
-      </a>
-    </template>
+    <component
+      :is="id === current ? 'span' : 'a'"
+      v-for="id in ITEMS"
+      :key="id"
+      class="psw-i"
+      :class="{ on: id === current }"
+      :href="id === current ? undefined : href"
+      :aria-current="id === current ? 'page' : undefined"
+      :title="id === current ? labels[id] : hint"
+      :data-product="id"
+    >
+      <svg class="psw-logo" viewBox="0 0 512 512" aria-hidden="true">
+        <rect width="512" height="512" rx="112" fill="#ffffff" stroke="#e1e5eb" stroke-width="4" />
+        <g v-if="id === 'charts'" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="40">
+          <path d="M90 170h120M150 170v190" stroke="#1c2230" />
+          <path d="M206 250l56 110 56-110" stroke="#2f6fe4" />
+          <path d="M330 250l96 110" stroke="#e0445c" />
+          <path d="M426 190l-96 170" stroke="#ffffff" stroke-width="66" />
+          <path d="M426 190l-96 170" stroke="#12997a" />
+          <path d="M372 180h56v56" stroke="#12997a" />
+        </g>
+        <g v-else fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="44">
+          <path d="M132 372v-64" stroke="#e0445c" />
+          <path d="M226 372v-120" stroke="#1c2230" />
+          <path d="M320 372v-84" stroke="#2f6fe4" />
+          <path d="M414 372v-196" stroke="#12997a" />
+        </g>
+      </svg>
+      <span class="psw-t">{{ labels[id] }}</span>
+    </component>
   </nav>
 </template>
 
@@ -65,9 +86,9 @@ if (props.compactBelow) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 6px;
   height: 26px;
-  padding: 0 8px;
+  padding: 0 8px 0 4px;
   border-radius: 6px;
   font-size: 13px;
   font-weight: 500;
@@ -87,13 +108,27 @@ a.psw-i:hover {
   color: var(--sel);
   background: var(--sel-bg);
 }
-/* тесно: текущая часть — значком, вторая — названием */
+.psw-logo {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+a.psw-i .psw-logo {
+  opacity: 0.8;
+}
+a.psw-i:hover .psw-logo {
+  opacity: 1;
+}
+/* тесно: текущая часть — логотипом, вторая — названием */
 .compact .on .psw-t,
-.compact a.psw-i .icon {
+.compact a.psw-i .psw-logo {
   display: none;
 }
 .compact .psw-i {
-  padding: 0 6px;
+  padding: 0 7px;
+}
+.compact .psw-i.on {
+  padding: 0 4px;
 }
 .block {
   display: flex;

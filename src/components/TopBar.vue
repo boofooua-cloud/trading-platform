@@ -122,7 +122,7 @@ loadStars()
         :labels="{ charts: t('Графики'), journal: t('Журнал') }"
         :hint="t('Журнал сделок: статистика по вашим сделкам на бирже')"
         :label="t('Части tvx')"
-        :compact-below="1380"
+        :compact-below="1420"
       />
       <span class="sep" />
     </template>
@@ -712,8 +712,14 @@ loadStars()
   padding: 0 8px;
 }
 /* подпись «Индикаторы» уступает место переключателю «Графики | Журнал» */
-@media (max-width: 1459px) {
+@media (max-width: 1509px) {
   .wide {
+    display: none;
+  }
+}
+/* на компьютере с узким окном биржу и рынок показывает подпись на самом графике */
+@media (min-width: 720px) and (max-width: 1329px) {
+  .symbol .tag {
     display: none;
   }
 }

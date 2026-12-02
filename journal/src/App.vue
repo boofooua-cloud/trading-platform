@@ -120,10 +120,6 @@ const loaded = computed(() => state.ready && boards.loaded)
 <template>
   <div class="app">
     <header class="top">
-      <a class="brand" :href="tvxHome()" :title="t('Открыть терминал tvx')">
-        <img src="/icon.svg" width="26" height="26" alt="" />
-        <span class="brand-name">tvx</span>
-      </a>
       <!-- графики и журнал — две части tvx; переключатель стоит первым, как и в верхней панели терминала -->
       <ProductSwitch
         class="products"
@@ -245,19 +241,6 @@ const loaded = computed(() => state.ready && boards.loaded)
   box-sizing: content-box;
   border-bottom: 1px solid var(--border);
   background: var(--panel);
-}
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-right: 8px;
-  color: var(--text);
-  text-decoration: none;
-  font-weight: 650;
-  font-size: 15px;
-}
-.brand img {
-  border-radius: 6px;
 }
 .tabs {
   display: flex;
@@ -421,14 +404,8 @@ const loaded = computed(() => state.ready && boards.loaded)
     padding: 0 9px;
   }
 }
-@media (max-width: 999px) {
-  .brand-name {
-    display: none;
-  }
-}
 @media (max-width: 899px) {
   .tabs,
-  .brand-name,
   .no-phone {
     display: none;
   }
@@ -440,9 +417,6 @@ const loaded = computed(() => state.ready && boards.loaded)
   }
   .only-phone {
     display: inline-flex;
-  }
-  .brand {
-    margin-right: 4px;
   }
   .wrap {
     padding: 8px;
@@ -476,9 +450,8 @@ const loaded = computed(() => state.ready && boards.loaded)
     padding: 24px 18px;
   }
 }
-/* узкий телефон: логотип и «· R» уступают место переключателям */
+/* узкий телефон: «· R» уступает место переключателям */
 @media (max-width: 399px) {
-  .brand,
   .mode-r {
     display: none;
   }
