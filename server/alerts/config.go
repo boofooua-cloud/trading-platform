@@ -2,9 +2,11 @@ package main
 
 import (
 	"errors"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Config — все настройки берутся из переменных окружения (см. README).
@@ -23,6 +25,12 @@ type Config struct {
 	Push         bool
 	VapidKey     string
 	VapidSubject string
+	// SiteURL — адрес терминала: бот даёт на него кнопки (журнал — рядом, в подпапке journal)
+	SiteURL string
+	// Donate — бот предлагает поддержать проект (/donate и ежемесячное «спасибо» бесплатным пользователям)
+	Donate bool
+	// Journal — сборщик сделок для журнала (journal.go); выключен, пока не задан JOURNAL=on
+	Journal JConfig
 }
 
 func env(name, def string) string {
@@ -71,6 +79,8 @@ func loadConfig() (Config, error) {
 		MaxAlerts:     envInt("MAX_ALERTS", 300),
 		MaxUsers:      envInt("MAX_USERS", 20000),
 		IPHeader:      env("IP_HEADER", ""),
+		SiteURL:       env("SITE_URL", ""),
+		Donate:        env("DONATE", "on") != "off",
 	}
 	for _, o := range strings.Split(env("ALLOWED_ORIGINS", ""), ",") {
 		if o = strings.TrimRight(strings.TrimSpace(o), "/"); o != "" {
@@ -96,5 +106,74 @@ func loadConfig() (Config, error) {
 	if !strings.HasPrefix(c.VapidSubject, "https://") && !strings.HasPrefix(c.VapidSubject, "mailto:") {
 		return c, errors.New("VAPID_SUBJECT должен начинаться с https:// или mailto:")
 	}
+	if c.SiteURL != "" && !strings.HasPrefix(c.SiteURL, "https://") {
+		return c, errors.New("SITE_URL должен начинаться с https://")
+	}
+	if env("JOURNAL", "off") == "on" {
+		if c.Journal, err = loadJournalConfig(); err != nil {
+			return c, err
+		}
+	}
 	return c, nil
+}
+
+func loadJournalConfig() (JConfig, error) {
+	day := 24 * time.Hour
+	j := JConfig{
+		On:        true,
+		Price:     env("JOURNAL_PRICE", "5"),
+		Slots:     envInt("JOURNAL_ACCOUNTS", 5),
+		Period:    time.Duration(envInt("JOURNAL_DAYS", 30)) * day,
+		Interval:  time.Duration(envInt("JOURNAL_INTERVAL_MIN", 15)) * time.Minute,
+		Workers:   envInt("JOURNAL_WORKERS", 3),
+		Keep:      time.Duration(envInt("JOURNAL_KEEP_DAYS", 30)) * day,
+		MaxOwners: envInt("JOURNAL_MAX_OWNERS", 2000),
+		PayAPI:    strings.TrimRight(env("CRYPTOPAY_API", "https://pay.crypt.bot"), "/"),
+		Free:      map[int64]bool{},
+		Hosts:     defaultHosts(),
+	}
+	if v, err := strconv.Atoi(env("JOURNAL_TRIAL_DAYS", "0")); err == nil && v > 0 {
+		j.Trial = time.Duration(v) * day
+	}
+	if v, err := strconv.ParseFloat(j.Price, 64); err != nil || v <= 0 {
+		return j, errors.New("JOURNAL_PRICE: нужна цена в долларах, например 5")
+	}
+	key, err := secret("JOURNAL_KEY")
+	if err != nil {
+		return j, err
+	}
+	if key == "" {
+		return j, errors.New("JOURNAL=on, но не задан JOURNAL_KEY — главный ключ шифрования ключей бирж (создать: alerts genkey)")
+	}
+	if j.Vault, err = NewVault(key); err != nil {
+		return j, err
+	}
+	if j.PayToken, err = secret("CRYPTOPAY_TOKEN"); err != nil {
+		return j, err
+	}
+	for _, s := range strings.Split(env("JOURNAL_FREE", ""), ",") {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		chat, err := strconv.ParseInt(s, 10, 64)
+		if err != nil {
+			return j, errors.New("JOURNAL_FREE: нужны номера чатов Telegram через запятую")
+		}
+		j.Free[chat] = true
+	}
+	for _, s := range strings.Split(env("JOURNAL_IPS", ""), ",") {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		ip, err := netip.ParseAddr(s)
+		if err != nil {
+			return j, errors.New("JOURNAL_IPS: нужны IP-адреса через запятую")
+		}
+		j.IPs = append(j.IPs, ip.String())
+	}
+	// учебная биржа вместо настоящих — только для проверки (scripts/mock-exchange.mjs)
+	if mock := strings.TrimRight(env("JOURNAL_MOCK", ""), "/"); mock != "" {
+		j.Hosts = mockHosts(mock)
+	}
+	return j, nil
 }

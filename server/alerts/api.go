@@ -30,6 +30,8 @@ type API struct {
 	e     *Engine
 	bot   string // имя бота для ссылки
 	vapid *vapid // nil — пуши выключены
+	// Journal — сборщик сделок для журнала; nil — выключен
+	Journal *Journal
 
 	perIP     *limiter // все запросы с одного адреса
 	create    *limiter // новые ключи и ссылки с одного адреса
@@ -61,6 +63,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/push", a.auth(a.pushOff))
 	mux.HandleFunc("PUT /v1/alerts", a.auth(a.sync))
 	mux.HandleFunc("POST /v1/test", a.auth(a.test))
+	a.mountJournal(mux, a.Journal)
 	return a.guard(mux)
 }
 
@@ -84,7 +87,7 @@ func (a *API) guard(next http.Handler) http.Handler {
 		h.Add("Vary", "Origin")
 		if origin != "" && allowed {
 			h.Set("Access-Control-Allow-Origin", origin)
-			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 			h.Set("Access-Control-Max-Age", "86400")
 		}
@@ -177,6 +180,11 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 	if ip, err := netip.ParseAddr(host); err == nil && ip.IsLoopback() && r.Header.Get(a.cfg.IPHeader) == "" {
 		var s map[string]int
 		a.e.Do(func() { s = a.e.Stats() })
+		if a.Journal != nil {
+			for k, v := range a.Journal.Stats() {
+				s[k] = v
+			}
+		}
 		out["stats"] = s
 	}
 	writeJSON(w, 200, out)
@@ -184,6 +192,8 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 
 type langBody struct {
 	Lang string `json:"lang"`
+	// For — откуда подключают Telegram: "journal" — из журнала сделок
+	For string `json:"for"`
 }
 
 func (a *API) device(w http.ResponseWriter, r *http.Request) {
@@ -223,7 +233,7 @@ func (a *API) link(w http.ResponseWriter, r *http.Request) {
 	}
 	var token, code string
 	var err error
-	a.e.Do(func() { token, code, err = a.e.NewLink(body.Lang, key) })
+	a.e.Do(func() { token, code, err = a.e.NewLink(body.Lang, key, body.For == "journal") })
 	switch {
 	case errors.Is(err, ErrUnknown):
 		a.badAuth.allow(ip)

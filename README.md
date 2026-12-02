@@ -129,6 +129,11 @@ history into statistics — with no server and no sign-up, in the same spirit as
 - **Security.** The bridge accepts **read-only keys only** — it checks the key's permissions on the exchange and
   rejects one that can trade or withdraw; it has no order code at all. The secret is stored as a non-extractable
   signing key, keyed requests go to exchange hosts only, and the journal site never sees the keys.
+- **A server instead of the extension (optional, paid).** A [server](server/alerts/README.md#trade-collection-for-the-journal)
+  can collect the history: around the clock, with no browser open, using a read-only key. You connect and pay with
+  crypto through Telegram, with the same bot that sends alerts. Main accounts, demo trading and lead trader copy
+  trading accounts. The key is encrypted in the browser and stored encrypted on the server; the server is open
+  source and you can run your own.
 - **Phone.** Trades, notes and account state sync end-to-end encrypted over the same Nostr relays (and the same sync
   code) as the terminal. The phone needs no extension and never receives the keys.
 - **Supported now:** Binance USDⓈ-M Futures (the exchange serves the last 3 months), Bybit USDT/USDC perpetuals

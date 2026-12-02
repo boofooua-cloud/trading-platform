@@ -10,6 +10,7 @@ import { i18n, t } from './lib/i18n'
 import { boards, initBoards } from './store/boards'
 import { startBridgeConfig } from './store/bridgeConfig'
 import { initExtras } from './store/extras'
+import { pollCollector, refreshServer, startCollector } from './store/collector'
 import { init, pollNow, prefs, setDemo, refresh, state } from './store/journal'
 import { cloud, startSync } from './store/sync'
 import { startTips, tips, toggleTips } from './store/tips'
@@ -76,7 +77,12 @@ watch(
 // ---------- обновление ----------
 
 const busy = computed(() => Object.values(state.jobs).some((j) => j.busy))
-const canRefresh = computed(() => state.bridge === 'ready' && state.accounts.some((a) => a.local))
+const canRefresh = computed(() => (state.bridge === 'ready' && state.accounts.some((a) => a.local)) || state.accounts.some((a) => a.server))
+/** Догрузить сейчас у обоих источников: у моста и у сборщика на сервере */
+const refreshAll = () => {
+  void refresh()
+  void refreshServer()
+}
 const failed = computed(() => state.accounts.some((a) => state.jobs[a.id]?.error))
 
 onMounted(async () => {
@@ -86,11 +92,13 @@ onMounted(async () => {
   await Promise.all([init(), initBoards(), initExtras()])
   startSync()
   startBridgeConfig()
+  void startCollector()
   startTips()
   // историю догружает мост, по своему расписанию; журнал лишь чаще спрашивает его, когда на него смотрят
   onWake(() => {
     ui.now = Date.now()
     pollNow()
+    pollCollector()
   })
   setInterval(() => (ui.now = Date.now()), 60_000)
 })
@@ -115,7 +123,7 @@ const loaded = computed(() => state.ready && boards.loaded)
         </button>
       </nav>
       <span class="grow" />
-      <button v-if="canRefresh" class="btn" :disabled="busy" :title="t('Обновить с бирж')" :aria-label="t('Обновить с бирж')" @click="refresh()">
+      <button v-if="canRefresh" class="btn" :disabled="busy" :title="t('Обновить с бирж')" :aria-label="t('Обновить с бирж')" @click="refreshAll()">
         <Icon name="refresh" :size="18" :class="{ spin: busy }" />
       </button>
       <button class="btn only-phone" :class="{ on: ui.tab === 'accounts' }" :title="t('Счета')" :aria-label="t('Счета')" @click="ui.tab = 'accounts'">

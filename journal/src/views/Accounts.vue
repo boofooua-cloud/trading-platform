@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import Icon from '../../../src/components/Icon.vue'
+import CollectorCard from '../components/CollectorCard.vue'
 import { openBridgeOptions } from '../bridge/client'
 import { EXCHANGES } from '../core/protocol'
 import { explainError } from '../lib/errors'
 import { fmtAgo, fmtDate } from '../lib/format'
 import { plural, t } from '../lib/i18n'
 import { settings } from '../store/extras'
-import { detectBridge, prefs, refresh, removeAccount, setDemo, state, trades } from '../store/journal'
+import { collector, refreshServer, removeServerAccount } from '../store/collector'
+import { detectBridge, prefs, refresh, removeAccount, setDemo, state, trades, type AccountView } from '../store/journal'
 import { cloud } from '../store/sync'
 import { ui } from '../store/view'
 
@@ -21,6 +23,15 @@ async function recheck() {
 }
 const openOptions = () => openBridgeOptions().catch(() => recheck())
 const reload = () => location.reload()
+
+const KIND_TAG: Record<string, () => string> = { demo: () => t('демо-торговля'), copy: () => t('копитрейдинг') }
+/** счёт обновляется отсюда: его ключ в мосте на этом устройстве или на сервере сбора */
+const live = (a: AccountView) => a.local || a.server
+const refreshOne = (a: AccountView) => (a.server ? refreshServer(a.id) : refresh(a.id))
+function remove(a: AccountView) {
+  confirmId.value = ''
+  return a.server ? removeServerAccount(a.id) : removeAccount(a.id)
+}
 
 const daysLeft = (ms: number) => Math.ceil((ms - Date.now()) / 86_400_000)
 const DEPTHS = [90, 180, 365, 730]
@@ -89,22 +100,26 @@ const browser = ref<'chromium' | 'firefox' | 'safari'>(/Firefox\//.test(ua) ? 'f
       </div>
     </section>
 
+    <CollectorCard />
+
     <section class="card">
       <h3>{{ t('Счета') }}</h3>
-      <p v-if="!state.accounts.length" class="muted none-l">{{ t('Счетов пока нет. Добавьте ключ в расширении, подключите синхронизацию с другим устройством или включите демо-данные.') }}</p>
+      <p v-if="!state.accounts.length" class="muted none-l">{{ collector.info?.on ? t('Счетов пока нет. Добавьте ключ в расширении или на сервере сбора, подключите синхронизацию с другим устройством или включите демо-данные.') : t('Счетов пока нет. Добавьте ключ в расширении, подключите синхронизацию с другим устройством или включите демо-данные.') }}</p>
       <ul v-else class="acct-list">
         <li v-for="a in state.accounts" :key="a.id" class="acct-row">
           <div class="acct-main">
             <span class="tag" :class="a.exchange">{{ EXCHANGES.find((x) => x.id === a.exchange)?.name }}</span>
             <b>{{ a.label }}</b>
             <span v-if="a.demo" class="tag">{{ t('демо') }}</span>
+            <span v-if="a.server" class="tag">{{ t('сервер') }}</span>
+            <span v-if="a.kind && KIND_TAG[a.kind]" class="tag">{{ KIND_TAG[a.kind]() }}</span>
             <span v-else class="muted mono-s">••••{{ a.hint }}</span>
             <span class="grow" />
-            <button v-if="a.local" class="btn sm" :disabled="state.jobs[a.id]?.busy" :title="t('Обновить с биржи')" :aria-label="t('Обновить с биржи')" @click="refresh(a.id)">
+            <button v-if="live(a) && (a.local || collector.active)" class="btn sm" :disabled="state.jobs[a.id]?.busy" :title="t('Обновить с биржи')" :aria-label="t('Обновить с биржи')" @click="refreshOne(a)">
               <Icon name="refresh" :size="16" :class="{ spin: state.jobs[a.id]?.busy }" />
             </button>
             <template v-if="confirmId === a.id">
-              <button class="btn sm danger" @click="(removeAccount(a.id), (confirmId = ''))">{{ t('Удалить') }}</button>
+              <button class="btn sm danger" @click="remove(a)">{{ t('Удалить') }}</button>
               <button class="btn sm" @click="confirmId = ''">{{ t('Отмена') }}</button>
             </template>
             <button v-else-if="!a.demo" class="btn sm" :title="t('Удалить счёт и его сделки из журнала')" :aria-label="t('Удалить счёт и его сделки из журнала')" @click="confirmId = a.id"><Icon name="trash" :size="16" /></button>
@@ -113,14 +128,16 @@ const browser = ref<'chromium' | 'firefox' | 'safari'>(/Firefox\//.test(ua) ? 'f
             <span>{{ plural((trades[a.id] ?? []).length, ['сделка', 'сделки', 'сделок'], ['trade', 'trades']) }}</span>
             <template v-if="a.demo"> · {{ t('сгенерированные данные для знакомства') }}</template>
             <template v-else-if="state.jobs[a.id]?.busy"> · {{ t('загружаю историю… {p}%', { p: Math.round((state.jobs[a.id]?.progress ?? 0) * 100) }) }}</template>
-            <template v-else-if="a.local && state.pulled[a.id]"> · {{ t('обновлено {when}', { when: fmtAgo(state.pulled[a.id], ui.now) }) }}</template>
-            <template v-else-if="a.local"> · {{ t('ждёт первой загрузки') }}</template>
+            <template v-else-if="a.server && !collector.active && collector.telegram"> · {{ t('не обновляется: подписка не оплачена') }}</template>
+            <template v-else-if="live(a) && state.pulled[a.id]"> · {{ t('обновлено {when}', { when: fmtAgo(state.pulled[a.id], ui.now) }) }}</template>
+            <template v-else-if="live(a)"> · {{ t('ждёт первой загрузки') }}</template>
             <template v-else> · {{ t('ключ на другом устройстве — сделки приходят через синхронизацию') }}</template>
             <span v-if="a.expiresAt && daysLeft(a.expiresAt) <= 21" class="exp-warn"> · {{ t('ключ истекает {date}', { date: fmtDate(a.expiresAt, true) }) }}</span>
           </div>
           <div v-if="state.jobs[a.id]?.busy" class="progress"><span :style="{ width: Math.max(4, (state.jobs[a.id]?.progress ?? 0) * 100) + '%' }" /></div>
-          <p v-if="state.jobs[a.id]?.error" class="err">{{ explainError(state.jobs[a.id]?.error, state.jobs[a.id]?.message) }}</p>
-          <p v-if="confirmId === a.id" class="muted confirm-note">{{ t('Сделки и пометки этого счёта будут удалены из журнала на всех ваших устройствах. Ключ в расширении останется — удалите его там отдельно.') }}</p>
+          <p v-if="state.jobs[a.id]?.error" class="err">{{ a.server && state.jobs[a.id]?.error === 'auth' ? t('Биржа не принимает ключ: он удалён, истёк или привязан к другому IP-адресу. Удалите счёт и добавьте его с новым ключом.') : explainError(state.jobs[a.id]?.error, state.jobs[a.id]?.message) }}</p>
+          <p v-if="a.unchecked" class="muted confirm-note">{{ t('Биржа не дала проверить права этого ключа. Убедитесь сами, что у него нет прав на торговлю и вывод.') }}</p>
+          <p v-if="confirmId === a.id" class="muted confirm-note">{{ a.server ? t('Сделки и пометки этого счёта будут удалены из журнала на всех ваших устройствах, а ключ и собранная история — с сервера.') : t('Сделки и пометки этого счёта будут удалены из журнала на всех ваших устройствах. Ключ в расширении останется — удалите его там отдельно.') }}</p>
         </li>
       </ul>
       <label class="depth">
@@ -158,9 +175,10 @@ const browser = ref<'chromium' | 'firefox' | 'safari'>(/Firefox\//.test(ua) ? 'f
       <h3>{{ t('Как устроена безопасность') }}</h3>
       <ul class="sec">
         <li><Icon name="lock" :size="18" /> {{ t('Ключи бирж хранятся только в расширении на вашем компьютере. Сайт журнала, синхронизация и телефон их не видят.') }}</li>
-        <li><Icon name="eye" :size="18" /> {{ t('Мост принимает только ключи «только чтение»: ключ с правом торговли или вывода он отклонит. Команд для ордеров в нём нет.') }}</li>
-        <li><Icon name="cloud" :size="18" /> {{ t('Своего сервера у журнала нет. Между устройствами данные идут зашифрованными: прочитать их можно только с кодом синхронизации.') }}</li>
-        <li><Icon name="github" :size="18" /> {{ t('Код журнала и расширения открыт — его можно проверить и собрать самому.') }}</li>
+        <li v-if="collector.info?.on"><Icon name="cloud" :size="18" /> {{ t('Сбор на сервере — отдельный выбор: ключ только для чтения шифруется в браузере, хранится на сервере зашифрованным и обратно не отдаётся. Привязка ключа к IP-адресу сервера делает его бесполезным где-либо ещё. Удалили счёт — ключ и история стёрты.') }}</li>
+        <li><Icon name="eye" :size="18" /> {{ t('Мост и сервер принимают только ключи «только чтение»: ключ с правом торговли или вывода они отклонят. Команд для ордеров в них нет.') }}</li>
+        <li><Icon name="cloud" :size="18" /> {{ t('Между устройствами данные идут зашифрованными: прочитать их можно только с кодом синхронизации.') }}</li>
+        <li><Icon name="github" :size="18" /> {{ t('Код журнала, расширения и сервера открыт — его можно проверить и собрать самому.') }}</li>
       </ul>
     </section>
   </div>
