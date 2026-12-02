@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strconv"
 	"sync"
 )
 
@@ -166,7 +167,16 @@ func (ui *BotUI) Handle(u Update) string {
 			return ""
 		}
 		// счёт выставляется запросом к Crypto Pay — не задерживаем из-за него остальные сообщения
-		go func() { ui.bot.SendRich(u.Chat, ui.journal.BotPay(ui.ctx, u.Chat, l)) }()
+		days, _ := strconv.Atoi(arg)
+		go func() { ui.bot.SendRich(u.Chat, ui.journal.BotPay(ui.ctx, u.Chat, l, days)) }()
+		return ""
+
+	case "/trial":
+		if ui.journal == nil {
+			send(tr(l, "j_off"), ui.back(l))
+			return ""
+		}
+		ui.bot.SendRich(u.Chat, ui.journal.BotTrial(u.Chat, l))
 		return ""
 
 	case "/donate":

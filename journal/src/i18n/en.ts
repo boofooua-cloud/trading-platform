@@ -663,7 +663,6 @@ const EN: Record<string, string> = {
   'итог {v}': 'total {v}',
 
   // сбор сделок на сервере
-  '{price} $ за {days}, до {slots}': '${price} for {days}, up to {slots}',
   'Основной': 'Main',
   'Демо-торговля': 'Demo trading',
   'Копитрейдинг (ведущий)': 'Copy trading (lead trader)',
@@ -684,7 +683,6 @@ const EN: Record<string, string> = {
   'Сервер ответил ошибкой. Попробуйте ещё раз.': 'The server returned an error. Please try again.',
   'Сбор сделок на сервере': 'Server-side trade collection',
   'Вместо расширения историю может собирать сервер: круглосуточно, без открытого браузера, и сделки видны сразу на всех ваших устройствах. Вы отдаёте серверу ключ только для чтения — торговать или выводить средства им нельзя.': 'A server can collect your history instead of the extension: around the clock, with no browser open, and your trades show up on all your devices. You give the server a read-only key, which cannot trade or withdraw.',
-  'Первые {days} — бесплатно.': 'The first {days} are free.',
   'Нажмите Start в боте': 'Press Start in the bot',
   'Бот открылся в Telegram. После Start журнал подключится сам.': 'The bot opened in Telegram. After Start the journal connects by itself.',
   'Открыть бота ещё раз': 'Open the bot again',
@@ -697,8 +695,6 @@ const EN: Record<string, string> = {
   'Новые сделки не загружаются. Уже собранное остаётся в журнале; ключи и история на сервере хранятся ещё какое-то время и затем удаляются.': 'New trades are not loaded. What is already collected stays in the journal; the keys and history on the server are kept for a while and then deleted.',
   'Telegram подключён': 'Telegram connected',
   'Осталось оплатить подписку — криптовалютой, в Crypto Bot прямо в Telegram.': 'What is left is to pay for the subscription, with crypto, in Crypto Bot right inside Telegram.',
-  'Продлить': 'Renew',
-  'Оплатить {price} $': 'Pay ${price}',
   'Жду оплату счёта в Crypto Bot. Подписка включится сама через несколько секунд после оплаты.': 'Waiting for the invoice to be paid in Crypto Bot. The subscription turns on by itself a few seconds after payment.',
   'Открыть счёт ещё раз': 'Open the invoice again',
   'Занято счетов: {n} из {m}': 'Accounts in use: {n} of {m}',
@@ -806,6 +802,22 @@ const EN: Record<string, string> = {
   'Тема журнала переключается кнопкой в шапке, отдельно от терминала. Рядом — язык интерфейса.': 'The journal theme is switched with a button in the header, separately from the terminal. The interface language is next to it.',
   'Кнопка «Графики» в шапке и логотип слева открывают терминал tvx.': 'The Charts button in the header and the logo on the left open the tvx terminal.',
   'Разделы журнала — в нижней панели, а «Счета» открываются значком замка в шапке.': 'The journal sections are in the bottom bar, and Accounts open with the lock icon in the header.',
+  'от {price} $ за {days}, до {slots}': 'from ${price} for {days}, up to {slots}',
+  'Подписка: {plans}. Оплата криптовалютой в Telegram, счетов — до {slots}.': 'Subscription: {plans}. Pay with crypto in Telegram, up to {slots} accounts.',
+  '{price} $ за {period}': '${price} for {period}',
+  '{period} за {price} $': '{period} for ${price}',
+  ' или ': ' or ',
+  'Продлить:': 'Renew:',
+  'Оплатить:': 'Pay:',
+  'Бесплатно: расширение для браузера': 'Free: the browser extension',
+  'Собирать сделки можно и бесплатно': 'You can also collect trades for free',
+  'Расширение-мост делает то же на вашем компьютере: ключи остаются у вас, но сделки загружаются, только пока открыт браузер, а установка — вручную.': 'The bridge extension does the same on your computer: the keys stay with you, but trades load only while the browser is open, and you install it by hand.',
+  'Настроить бесплатно': 'Set up for free',
+  'Сначала можно попробовать: {days} бесплатно.': 'You can try it first: {days} free.',
+  'Попробовать {days} бесплатно': 'Try {days} free',
+  'Пробный срок доступен раз в полгода. Ничего не спишется само: не оплатите — сбор просто остановится.': "The trial is available once every six months. Nothing is charged automatically: if you don't pay, collection simply stops.",
+  'Пробный срок сейчас недоступен: он уже использован в последние полгода.': 'The trial is not available right now: it was already used in the last six months.',
+  'Начните с пробного срока или сразу оплатите подписку — криптовалютой, в Crypto Bot прямо в Telegram.': 'Start with the trial or pay for the subscription right away, with crypto, in Crypto Bot right inside Telegram.',
 }
 
 export default EN

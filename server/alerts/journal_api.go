@@ -16,7 +16,8 @@ import (
 //	GET    /v1/journal/info                       → {on, pay, price, days, slots, trial, key, ips}   без ключа
 //	GET    /v1/journal                            → {telegram, active, free, paidUntil, slots, invoice, accounts}
 //	DELETE /v1/journal                            — удалить все счета с ключами и историей
-//	POST   /v1/journal/pay                        → {url}   счёт на оплату в Crypto Bot
+//	POST   /v1/journal/trial                      → {paidUntil}   включить пробный срок (раз в полгода, пока нет подписки)
+//	POST   /v1/journal/pay       {days}            → {url}   счёт на оплату в Crypto Bot
 //	POST   /v1/journal/accounts  {exchange, kind, label, box, depthDays} → счёт
 //	PATCH  /v1/journal/accounts/{id}  {label}
 //	DELETE /v1/journal/accounts/{id}              — удалить счёт, его ключ и историю
@@ -43,6 +44,7 @@ func (a *API) mountJournal(mux *http.ServeMux, j *Journal) {
 		}
 		writeJSON(w, 200, map[string]any{
 			"on": true, "pay": j.pay != nil, "price": j.cfg.Price, "days": int(j.cfg.Period.Hours() / 24), "slots": j.cfg.Slots,
+			"plans": j.cfg.Plans(),
 			"trial": int(j.cfg.Trial.Hours() / 24), "key": j.cfg.Vault.BoxPublic(), "ips": j.cfg.IPs,
 		})
 	})
@@ -58,6 +60,7 @@ func (a *API) mountJournal(mux *http.ServeMux, j *Journal) {
 	mux.HandleFunc("GET /v1/journal", a.auth(ja.status))
 	mux.HandleFunc("DELETE /v1/journal", a.auth(ja.chat(ja.wipe)))
 	mux.HandleFunc("POST /v1/journal/pay", a.auth(ja.chat(ja.payLink)))
+	mux.HandleFunc("POST /v1/journal/trial", a.auth(ja.chat(ja.trial)))
 	mux.HandleFunc("POST /v1/journal/accounts", a.auth(ja.chat(ja.addAccount)))
 	mux.HandleFunc("PATCH /v1/journal/accounts/{id}", a.auth(ja.chat(ja.rename)))
 	mux.HandleFunc("DELETE /v1/journal/accounts/{id}", a.auth(ja.chat(ja.remove)))
@@ -117,15 +120,35 @@ func (ja *JournalAPI) wipe(w http.ResponseWriter, r *http.Request, q jReq) {
 
 func chatKey(chat int64) string { return strconv.FormatInt(chat, 10) }
 
+// trial включает пробный срок: 409 — сейчас он недоступен.
+func (ja *JournalAPI) trial(w http.ResponseWriter, r *http.Request, q jReq) {
+	if !ja.pay.allow(chatKey(q.chat)) {
+		writeErr(w, 429, "rate_limited")
+		return
+	}
+	until, ok := ja.j.StartTrial(q.chat, q.lang)
+	if !ok {
+		writeErr(w, 409, "no_trial")
+		return
+	}
+	writeJSON(w, 200, map[string]int64{"paidUntil": until})
+}
+
 func (ja *JournalAPI) payLink(w http.ResponseWriter, r *http.Request, q jReq) {
 	if !ja.pay.allow(chatKey(q.chat)) {
 		writeErr(w, 429, "rate_limited")
 		return
 	}
-	url, err := ja.j.Pay(r.Context(), q.chat, q.lang)
+	var body struct {
+		Days int `json:"days"`
+	}
+	readJSON(r, &body)
+	url, err := ja.j.Pay(r.Context(), q.chat, q.lang, body.Days)
 	switch {
 	case errors.Is(err, errJNoPay):
 		writeErr(w, 409, "no_pay")
+	case errors.Is(err, errJNotFound):
+		writeErr(w, 400, "bad_request")
 	case errors.Is(err, errJFull):
 		writeErr(w, 503, "full")
 	case err != nil:

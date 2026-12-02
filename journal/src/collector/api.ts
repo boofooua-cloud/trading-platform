@@ -22,6 +22,8 @@ export interface ServerInfo {
   pay?: boolean
   price?: string
   days?: number
+  /** сроки подписки и их цены; первый — основной (price за days) */
+  plans?: { days: number; price: string }[]
   slots?: number
   trial?: number
   /** открытый ключ сервера для шифрования ключа биржи */
@@ -49,6 +51,8 @@ export interface ServerStatus {
   active?: boolean
   free?: boolean
   paidUntil?: number
+  /** сколько дней пробного срока можно включить сейчас; 0 — нельзя */
+  trial?: number
   slots?: number
   invoice?: string
   accounts?: ServerAccount[]

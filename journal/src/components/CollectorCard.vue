@@ -7,7 +7,7 @@ import type { ExchangeId } from '../core/types'
 import { explainError } from '../lib/errors'
 import { fmtDate } from '../lib/format'
 import { plural, t } from '../lib/i18n'
-import { addServerAccount, cancelConnect, collector, connectTelegram, pay } from '../store/collector'
+import { addServerAccount, cancelConnect, collector, connectTelegram, pay, startTrial } from '../store/collector'
 
 /**
  * Сбор сделок на сервере: подключение через Telegram, оплата подписки и добавление ключей.
@@ -18,10 +18,23 @@ const form = reactive({ open: false, exchange: 'binance' as ExchangeId, kind: 'l
 const info = computed(() => collector.info)
 const full = computed(() => collector.slots > 0 && collector.used >= collector.slots)
 const daysLeft = computed(() => Math.ceil((collector.paidUntil - Date.now()) / 86_400_000))
+/** Срок словами: «30 дней», «6 месяцев» */
+const period = (days: number) =>
+  days >= 60 && days % 30 === 0 ? plural(days / 30, ['месяц', 'месяца', 'месяцев'], ['month', 'months']) : plural(days, ['день', 'дня', 'дней'], ['day', 'days'])
+
+/** Сроки подписки; у длинных — на сколько процентов они выгоднее основного */
+const plans = computed(() => {
+  const list = info.value?.plans?.length ? info.value.plans : [{ days: info.value?.days ?? 30, price: info.value?.price ?? '' }]
+  const base = Number(list[0].price) / list[0].days
+  return list.map((p) => {
+    const save = base > 0 ? Math.round((1 - Number(p.price) / p.days / base) * 100) : 0
+    return { ...p, period: period(p.days), save: save > 0 ? save : 0 }
+  })
+})
 const priceLine = computed(() =>
-  t('{price} $ за {days}, до {slots}', {
-    price: info.value?.price ?? '',
-    days: plural(info.value?.days ?? 30, ['день', 'дня', 'дней'], ['day', 'days']),
+  t('от {price} $ за {days}, до {slots}', {
+    price: plans.value[0].price,
+    days: plans.value[0].period,
     slots: plural(info.value?.slots ?? 5, ['счёта', 'счетов', 'счетов'], ['account', 'accounts']),
   }),
 )
@@ -52,7 +65,7 @@ function open(url?: string) {
   if (url) window.open(url, '_blank', 'noopener')
 }
 const connect = async () => open(await connectTelegram())
-const payNow = async () => open(await pay())
+const payNow = async (days: number) => open(await pay(days))
 
 async function add() {
   const a = await addServerAccount(form.exchange, form.kind, form.label, form.apiKey, form.secret)
@@ -77,6 +90,8 @@ const errorText = computed(() => {
       return t('Не получилось выставить счёт. Попробуйте чуть позже.')
     case 'inactive':
       return t('Подписка не оплачена — сначала оплатите её.')
+    case 'no_trial':
+      return t('Пробный срок сейчас недоступен: он уже использован в последние полгода.')
     case 'limit':
       return t('Все счета подписки заняты. Удалите ненужный счёт, чтобы добавить новый.')
     case 'duplicate':
@@ -100,7 +115,8 @@ const errorText = computed(() => {
       <p class="muted lead">
         {{ t('Вместо расширения историю может собирать сервер: круглосуточно, без открытого браузера, и сделки видны сразу на всех ваших устройствах. Вы отдаёте серверу ключ только для чтения — торговать или выводить средства им нельзя.') }}
       </p>
-      <p v-if="info.trial" class="muted lead">{{ t('Первые {days} — бесплатно.', { days: plural(info.trial, ['день', 'дня', 'дней'], ['day', 'days']) }) }}</p>
+      <p v-if="info.pay" class="muted lead">{{ t('Подписка: {plans}. Оплата криптовалютой в Telegram, счетов — до {slots}.', { plans: plans.map((p) => t('{price} $ за {period}', { price: p.price, period: p.period })).join(t(' или ')), slots: info.slots ?? 5 }) }}</p>
+      <p v-if="info.trial && info.pay" class="muted lead">{{ t('Сначала можно попробовать: {days} бесплатно.', { days: period(info.trial) }) }}</p>
       <div v-if="collector.link" class="wait">
         <span class="spinner" />
         <div class="grow">
@@ -132,11 +148,19 @@ const errorText = computed(() => {
           </template>
           <template v-else>
             <b>{{ t('Telegram подключён') }}</b>
-            <div class="muted">{{ t('Осталось оплатить подписку — криптовалютой, в Crypto Bot прямо в Telegram.') }}</div>
+            <div class="muted">{{ collector.trial ? t('Начните с пробного срока или сразу оплатите подписку — криптовалютой, в Crypto Bot прямо в Telegram.') : t('Осталось оплатить подписку — криптовалютой, в Crypto Bot прямо в Telegram.') }}</div>
           </template>
         </div>
-        <button v-if="!collector.free" class="btn" :class="collector.active ? 'bordered' : 'primary'" :disabled="collector.busy" @click="payNow">
-          {{ collector.active ? t('Продлить') : t('Оплатить {price} $', { price: info.price ?? '' }) }}
+      </div>
+      <div v-if="collector.trial && !collector.active" class="trial">
+        <button class="btn primary" :disabled="collector.busy" @click="startTrial()">{{ t('Попробовать {days} бесплатно', { days: period(collector.trial) }) }}</button>
+        <span class="muted">{{ t('Пробный срок доступен раз в полгода. Ничего не спишется само: не оплатите — сбор просто остановится.') }}</span>
+      </div>
+      <div v-if="!collector.free" class="plans">
+        <span class="muted">{{ collector.active ? t('Продлить:') : t('Оплатить:') }}</span>
+        <button v-for="(p, i) in plans" :key="p.days" class="btn" :class="!collector.active && !collector.trial && i === 0 ? 'primary' : 'bordered'" :disabled="collector.busy" @click="payNow(p.days)">
+          {{ t('{period} за {price} $', { period: p.period, price: p.price }) }}
+          <span v-if="p.save" class="save">−{{ p.save }}%</span>
         </button>
       </div>
       <div v-if="collector.invoice" class="wait">
@@ -205,6 +229,26 @@ const errorText = computed(() => {
   font-size: 11px;
   font-weight: 500;
   padding: 3px 7px;
+}
+.col .trial {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.col .plans {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.col .plans .save {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--up);
 }
 .col .lead {
   margin: 0 0 12px;

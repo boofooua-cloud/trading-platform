@@ -15,7 +15,7 @@ import { persistAccounts, prefs, removeAccount, state, takeData, trades } from '
  * Счета с сервера ложатся в общий список счетов с пометкой server — остальному журналу всё равно,
  * откуда пришли сделки.
  */
-export type CollectorError = '' | 'network' | 'rate_limited' | 'full' | 'server' | 'pay_failed' | 'inactive' | 'limit' | 'duplicate' | 'key'
+export type CollectorError = '' | 'no_trial' | 'network' | 'rate_limited' | 'full' | 'server' | 'pay_failed' | 'inactive' | 'limit' | 'duplicate' | 'key'
 
 export const collector = reactive({
   /** есть ли на сервере сборщик: unknown — ещё не спросили */
@@ -25,6 +25,8 @@ export const collector = reactive({
   active: false,
   free: false,
   paidUntil: 0,
+  /** сколько дней пробного срока можно включить сейчас; 0 — нельзя */
+  trial: 0,
   slots: 0,
   /** сколько счетов уже занято на сервере */
   used: 0,
@@ -42,6 +44,8 @@ export const collector = reactive({
 let token = ''
 let timer = 0
 let started = false
+/** до какого времени подписка была оплачена в момент, когда выставили счёт */
+let paidAtClick = 0
 
 /** Что журнал уже забрал у сервера по счёту */
 interface Cache {
@@ -57,7 +61,7 @@ const loading = new Set<string>()
 
 const fail = (e: unknown): CollectorError => {
   if (!(e instanceof ServerError)) return 'server'
-  const known: CollectorError[] = ['network', 'rate_limited', 'full', 'pay_failed', 'inactive', 'limit', 'duplicate', 'key']
+  const known: CollectorError[] = ['no_trial', 'network', 'rate_limited', 'full', 'pay_failed', 'inactive', 'limit', 'duplicate', 'key']
   return known.includes(e.code as CollectorError) ? (e.code as CollectorError) : 'server'
 }
 
@@ -125,8 +129,10 @@ function apply(s: ServerStatus) {
   collector.active = !!s.active
   collector.free = !!s.free
   collector.paidUntil = s.paidUntil ?? 0
+  collector.trial = s.trial ?? 0
   collector.slots = s.slots ?? 0
-  if (collector.invoice && (!s.invoice || s.active)) collector.invoice = ''
+  // счёт оплачен (срок вырос) или истёк — больше не ждём
+  if (collector.invoice && (!s.invoice || collector.paidUntil > paidAtClick)) collector.invoice = ''
   const list = s.accounts ?? []
   collector.used = list.length
   const ids = new Set(list.map((a) => a.id))
@@ -227,13 +233,23 @@ export function cancelConnect() {
   if (!collector.telegram && !loadToken()) token = ''
 }
 
-/** Счёт на оплату подписки: ссылка открывается в Crypto Bot */
-export function pay() {
+/** Счёт на оплату подписки на срок days: ссылка открывается в Crypto Bot */
+export function pay(days: number) {
   return act(async () => {
-    const r = await api<{ url: string }>('POST', '/v1/journal/pay', { token })
+    const r = await api<{ url: string }>('POST', '/v1/journal/pay', { token, body: { days } })
+    paidAtClick = collector.paidUntil
     collector.invoice = r.url
     schedule(2000)
     return r.url
+  })
+}
+
+/** Включить пробный срок (раз в полгода, пока нет подписки) */
+export function startTrial() {
+  return act(async () => {
+    await api('POST', '/v1/journal/trial', { token })
+    schedule(0)
+    return true
   })
 }
 

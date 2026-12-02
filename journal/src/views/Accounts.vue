@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import Icon from '../../../src/components/Icon.vue'
 import CollectorCard from '../components/CollectorCard.vue'
 import { openBridgeOptions } from '../bridge/client'
@@ -24,6 +24,10 @@ async function recheck() {
 const openOptions = () => openBridgeOptions().catch(() => recheck())
 const reload = () => location.reload()
 
+/** На сервере есть сбор сделок — он предлагается первым, а установка бесплатного расширения свёрнута */
+const paidFirst = computed(() => !!collector.info?.on)
+const freeOpen = ref(false)
+
 const KIND_TAG: Record<string, () => string> = { demo: () => t('демо-торговля'), copy: () => t('копитрейдинг') }
 /** счёт обновляется отсюда: его ключ в мосте на этом устройстве или на сервере сбора */
 const live = (a: AccountView) => a.local || a.server
@@ -43,8 +47,10 @@ const browser = ref<'chromium' | 'firefox' | 'safari'>(/Firefox\//.test(ua) ? 'f
 
 <template>
   <div class="ac">
+    <CollectorCard />
+
     <section class="card">
-      <h3>{{ t('Мост к биржам') }}</h3>
+      <h3>{{ paidFirst ? t('Бесплатно: расширение для браузера') : t('Мост к биржам') }}</h3>
       <div v-if="state.bridge === 'ready'" class="br ok">
         <Icon name="check" />
         <div class="grow">
@@ -65,6 +71,14 @@ const browser = ref<'chromium' | 'firefox' | 'safari'>(/Firefox\//.test(ua) ? 'f
       <div v-else-if="state.bridge === 'checking'" class="br">
         <span class="spinner" />
         <div class="muted">{{ t('Ищу расширение…') }}</div>
+      </div>
+      <div v-else-if="paidFirst && !freeOpen" class="br">
+        <Icon name="download" />
+        <div class="grow">
+          <b>{{ t('Собирать сделки можно и бесплатно') }}</b>
+          <div class="muted">{{ t('Расширение-мост делает то же на вашем компьютере: ключи остаются у вас, но сделки загружаются, только пока открыт браузер, а установка — вручную.') }}</div>
+        </div>
+        <button class="btn bordered" @click="freeOpen = true">{{ t('Настроить бесплатно') }}</button>
       </div>
       <div v-else class="install">
         <p class="lead">
@@ -99,8 +113,6 @@ const browser = ref<'chromium' | 'firefox' | 'safari'>(/Firefox\//.test(ua) ? 'f
         </div>
       </div>
     </section>
-
-    <CollectorCard />
 
     <section class="card">
       <h3>{{ t('Счета') }}</h3>

@@ -154,7 +154,11 @@ try {
   await page.goto(site + '#accounts')
   const card = page.locator('section.col')
   await until(async () => (await card.count()) === 1, 'карточка сбора на сервере')
-  check((await card.textContent()).includes('5 $ за 30 дней, до 5 счетов'), 'карточка показывает цену с сервера')
+  check((await card.textContent()).includes('от 5 $ за 30 дней, до 5 счетов') && (await card.textContent()).includes('20 $ за 6 месяцев'), 'карточка показывает оба срока подписки с сервера')
+  const boxes = await page.locator('.ac > section').evaluateAll((list) => list.map((el) => el.querySelector('h3')?.textContent ?? ''))
+  check(boxes[0].includes('Сбор сделок на сервере') && boxes[1].includes('Бесплатно: расширение'), 'платный сбор идёт первым, бесплатное расширение — вторым', boxes.join(' | '))
+  await until(async () => (await page.getByRole('button', { name: 'Настроить бесплатно' }).count()) === 1, 'кнопка «Настроить бесплатно»')
+  check((await page.locator('.install').count()) === 0, 'установка расширения свёрнута до нажатия «Настроить бесплатно»')
   if (shots) await card.screenshot({ path: join(shots, 'collector-offer.png') })
 
   // ---------- подключение через бота ----------
@@ -164,17 +168,24 @@ try {
   say('/start ' + href.split('start=')[1])
   await until(async () => (await card.getByText('Telegram подключён').count()) > 0, '«Telegram подключён»')
   check(sent.some((m) => m.chat_id === 777 && m.text.includes('журнал сделок подключён')), 'бот ответил про журнал')
-  check((await card.getByRole('button', { name: 'Добавить счёт' }).count()) === 0, 'без оплаты счёт добавить нельзя')
+
+  // ---------- пробный срок ----------
+  check((await card.getByRole('button', { name: 'Добавить счёт' }).count()) === 0, 'до пробного срока и оплаты счёт добавить нельзя')
+  await card.getByRole('button', { name: 'Попробовать 15 дней бесплатно' }).click()
+  await until(async () => (await card.getByText(/Оплачено до/).count()) > 0, 'пробный срок включился')
+  check((await card.getByRole('button', { name: 'Попробовать 15 дней бесплатно' }).count()) === 0, 'пробный срок включён, второй раз его не предлагают')
+  const trialText = await card.locator('.br b').textContent()
 
   // ---------- оплата ----------
   await page.evaluate(() => (window.__opened = ''))
-  await card.getByRole('button', { name: 'Оплатить 5 $' }).click()
+  check((await card.locator('.plans').textContent()).includes('−33%'), 'у полугода показана выгода')
+  await card.getByRole('button', { name: /30 дней за 5 \$/ }).click()
   const invUrl = await until(async () => page.evaluate(() => window.__opened), 'ссылка на счёт')
   const inv = invoices.get(1)
   check(invUrl === inv?.bot_invoice_url && inv.amount === '5' && inv.fiat === 'USD' && inv.payload === '777', 'счёт выставлен на 5 долларов этому чату')
   if (shots) await card.screenshot({ path: join(shots, 'collector-invoice.png') })
   inv.status = 'paid'
-  await until(async () => (await card.getByText(/Оплачено до/).count()) > 0, '«Оплачено до»', 30000)
+  await until(async () => (await card.locator('.br b').textContent()) !== trialText, 'оплата прибавила срок', 30000)
   check(sent.some((m) => m.text.includes('Оплата получена')), 'бот сообщил об оплате')
 
   // ---------- ключи ----------
@@ -246,9 +257,10 @@ try {
   await until(async () => sent.some((m) => m.text.includes('оплачен до') && m.text.includes('2 из 5')), '/journal')
   check(true, '/journal показывает подписку и счета')
   const status = sent.findLast((m) => m.text.includes('оплачен до'))
-  check(buttonsOf(status).some((b) => b.callback_data === '/pay' && b.text.includes('Продлить')), 'под сообщением — кнопка «Продлить»')
-  press('/pay') // пользователь нажал кнопку
-  await until(async () => sent.some((m) => buttonsOf(m).some((b) => b.url === 'https://t.me/CryptoBot?start=IV2')), 'счёт по кнопке')
+  check(buttonsOf(status).some((b) => b.callback_data === '/pay 30' && b.text.includes('Продлить')) && buttonsOf(status).some((b) => b.callback_data === '/pay 180'), 'под сообщением — кнопки продления на оба срока')
+  const mark = sent.length
+  press('/pay 180') // пользователь нажал кнопку
+  await until(async () => sent.slice(mark).some((m) => m.text.includes('20 $ за 6 месяцев') && buttonsOf(m).some((b) => (b.url ?? '').startsWith('https://t.me/CryptoBot?start=IV'))), 'счёт по кнопке')
   check(true, 'кнопка «Продлить» присылает счёт с кнопкой оплаты')
   check(commands.length === 2 && commands[1].language_code === 'ru' && commands[0].commands.some((c) => c.command === 'journal'), 'меню команд бота задано на двух языках')
   press('/lang en')
@@ -256,6 +268,17 @@ try {
   press('/journal')
   await until(async () => sent.some((m) => m.text.includes('paid until')), '/journal по-английски')
   check(true, 'язык бота переключается кнопкой')
+
+  // ---------- полгода ----------
+  await page.evaluate(() => (window.__opened = ''))
+  await card.getByRole('button', { name: /6 месяцев за 20 \$/ }).click()
+  const longUrl = await until(async () => page.evaluate(() => window.__opened), 'ссылка на счёт за полгода')
+  const long = [...invoices.values()].find((x) => x.bot_invoice_url === longUrl)
+  check(long?.amount === '20', 'счёт за полгода выставлен на 20 долларов')
+  const paidText = await card.locator('.br b').textContent()
+  long.status = 'paid'
+  await until(async () => (await card.locator('.br b').textContent()) !== paidText, 'срок подписки вырос', 30000)
+  check(true, 'оплата полугода продлила подписку')
 
   // ---------- удаление счёта ----------
   const row = rows.filter({ hasText: 'Binance основной' })
