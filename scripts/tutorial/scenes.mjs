@@ -857,6 +857,20 @@ async function chapters8to11(d) {
     },
   )
 
+  await d.say(
+    ru(
+      'Кнопка с колбой сохраняет графики в журнал тестов: раскладку, место и масштаб каждого окна, уровни, позиции и тексты. Позиции становятся записями журнала, а в журнале сделок, в разделе «Тесты», график открывается так же, как был сохранён, и там же виден итог в R.',
+      'The flask button saves the charts to the test journal: the layout, each window’s place and scale, levels, positions and texts. The positions become journal entries, and in the trade journal, under Tests, the chart opens exactly as it was saved, with the result in R shown there.',
+    ),
+    async () => {
+      await d.click(title(d, 'В журнал тестов: сохранить графики с уровнями и позицией'))
+      await d.sleep(1500)
+      await d.hover('.ts-pos, .ts .hint >> nth=0')
+      await d.sleep(900)
+      await esc(d)
+    },
+  )
+
   // ---------- 10 ----------
   await d.chapter(10, ru('Чеклист сделки', 'Trade checklist'))
   await d.say(
@@ -969,6 +983,22 @@ async function chapters12to15(d) {
       await d.sleep(700)
       await d.hover('.al-form')
       await d.hover('.al-bar')
+    },
+  )
+  await d.say(
+    ru(
+      'У оповещения есть настройки, как в TradingView: условие — пересечение, только вверх, только вниз, больше или меньше, — срок, название и сообщение. Режим «Каждый раз» оставляет оповещение: оно срабатывает при каждом пересечении.',
+      'An alert has settings like in TradingView: the condition — crossing, only up, only down, greater or less — expiration, a name and a message. The Every time mode keeps the alert: it fires on every crossing.',
+    ),
+    async () => {
+      await d.hover('.al-repeat')
+      await d.sleep(600)
+      await d.click('.al-inputs .btn >> nth=-1')
+      await d.sleep(700)
+      await d.hover('#ad-cond')
+      await d.hover('.ad-seg')
+      await d.sleep(900)
+      await esc(d)
     },
   )
   await d.say(
@@ -1143,6 +1173,16 @@ async function chapters12to15(d) {
       await esc(d)
       await d.hover(title(d, 'Обучение: видео-обзор терминала'))
       await d.hover('.topbar .donate')
+    },
+  )
+  await d.say(
+    ru(
+      'У tvx две части: графики и журнал сделок. Переключатель между ними стоит слева на верхней панели — и в терминале, и в журнале. Журнал собирает статистику по вашим сделкам на бирже.',
+      'tvx has two parts: charts and the trading journal. The switch between them sits on the left of the top bar, both in the terminal and in the journal. The journal builds statistics from your exchange trades.',
+    ),
+    async () => {
+      await d.hover('.topbar .psw a')
+      await d.sleep(1200)
     },
   )
   await d.say(

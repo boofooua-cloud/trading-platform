@@ -52,10 +52,35 @@ type Alert struct {
 	Armed int64 `json:"armed"`
 	// Since — с какого момента сервер следит за ним, мс
 	Since int64 `json:"since"`
+	// Cond — условие, как в терминале (src/lib/alertRules.ts): пусто или cross — пересечение,
+	// up/down — пересечение только в одну сторону, above/below — цена больше или меньше уровня.
+	Cond string `json:"cond,omitempty"`
+	// Repeat — срабатывать каждый раз (не чаще раза в минуту): оповещение остаётся после срабатывания
+	Repeat bool `json:"repeat,omitempty"`
+	// Wait — цена ещё не побывала по ту сторону уровня, откуда должно начаться пересечение
+	Wait bool `json:"wait,omitempty"`
+	// Expires — срок действия, мс; 0 — бессрочно
+	Expires int64 `json:"expires,omitempty"`
+	// Name, Msg — название и сообщение пользователя: добавляются к тексту
+	Name string `json:"name,omitempty"`
+	Msg  string `json:"msg,omitempty"`
+	// LastFire — когда последний раз сработало (у повторяющегося), мс
+	LastFire int64 `json:"lastFire,omitempty"`
 }
 
-func (a *Alert) sameVersion(price float64, dir string, armed int64) bool {
-	return a.Price == price && a.Dir == dir && a.Armed == armed
+// vdir — направление как часть «версии». У повторяющегося оно меняется после каждого срабатывания,
+// поэтому в версию не входит.
+func vdir(dir, cond string, repeat bool) string {
+	if repeat {
+		return "r:" + cond
+	}
+	return dir + ":" + cond
+}
+
+func (a *Alert) vdir() string { return vdir(a.Dir, a.Cond, a.Repeat) }
+
+func (a *Alert) sameVersion(price float64, vd string, armed int64) bool {
+	return a.Price == price && a.vdir() == vd && a.Armed == armed
 }
 
 // Fired — сработавшее оповещение. Хранится несколько дней, чтобы терминал узнал о срабатывании,
@@ -69,10 +94,13 @@ type Fired struct {
 	Last  float64 `json:"last"`
 	// server — сработало здесь; client — терминал сработал сам и прислал об этом
 	By string `json:"by"`
+	// Cond, Repeat — условие и повтор сработавшего оповещения (часть «версии»)
+	Cond   string `json:"cond,omitempty"`
+	Repeat bool   `json:"repeat,omitempty"`
 }
 
-func (f Fired) sameVersion(price float64, dir string, armed int64) bool {
-	return f.Price == price && f.Dir == dir && f.Armed == armed
+func (f Fired) sameVersion(price float64, vd string, armed int64) bool {
+	return f.Price == price && vdir(f.Dir, f.Cond, f.Repeat) == vd && f.Armed == armed
 }
 
 // User — одно подключённое устройство (у каждого свой ключ). Устройств у одного чата может быть несколько.

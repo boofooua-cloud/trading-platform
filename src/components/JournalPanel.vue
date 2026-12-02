@@ -6,7 +6,7 @@ import { symbolKey } from '../types'
 import { app, activeIndex, activePane, toast } from '../stores/app'
 import { drawings, selection } from '../stores/drawings'
 import { removeAlert } from '../stores/alerts'
-import { copyEntry, evalState, evaluateTests, removeEntry, tests } from '../stores/tests'
+import { copyEntry, dropEntry, evalState, evaluateTests, tests } from '../stores/tests'
 import { BAR_SPEEDS, DAY_SPEEDS, m1, pause, seek, sim, simAlerts, simLoad, simNow, stepBars, stopSim, togglePlay } from '../stores/sim'
 import {
   addPositionToTests,
@@ -27,6 +27,8 @@ import {
   type DayItem,
 } from '../stores/journalDay'
 import { latestPosition } from '../chart/position'
+import { applyScene } from '../chart/scene'
+import { loadTest } from '../lib/testJournal'
 import { chartAt } from '../chart/registry'
 import { fmtR, isFilled, levelsOf, parseDayKey, type TestResult, type TestStatus } from '../lib/tests'
 import { priceAt } from '../lib/replay'
@@ -159,8 +161,17 @@ const farPeak = (row: Row) => !!row.res && !!row.it.e && !!row.it.book && row.re
 
 function drop(row: Row) {
   if (!row.it.e) return
-  removeEntry(row.it.e.id)
+  void dropEntry(row.it.e.id)
   toast(t('Запись {symbol} удалена из журнала тестов', { symbol: row.it.ref.symbol }))
+}
+/** Запись с сохранённых графиков: раскладка, окна и рисунки встают так же, как при сохранении */
+async function openScene(row: Row) {
+  const sc = row.it.e?.sc
+  const entry = sc ? await loadTest(sc).catch(() => null) : null
+  if (entry && applyScene(entry.scene)) {
+    app.testEntry = { id: entry.id, title: entry.title }
+    toast(t('Запись журнала тестов «{title}» открыта: графики и рисунки — как при сохранении', { title: entry.title }), 'info', 6000)
+  } else toast(t('Запись журнала тестов не найдена: возможно, её удалили'), 'error')
 }
 function toPosition(row: Row) {
   if (!row.it.e) return
@@ -365,7 +376,8 @@ const journalUrl = new URL('./journal/', location.href).href + '#/tests'
             <button class="btn sm jp-more" :aria-label="t('Действия с записью')" @click.stop="toggle"><Icon name="more" :size="15" /></button>
           </template>
           <template #default="{ close }">
-            <button class="menu-item" @click="(toPosition(row), close())"><Icon name="long" :size="15" /> {{ t('Позицией на график: двигать стоп и цель') }}</button>
+            <button v-if="row.it.e.sc" class="menu-item" @click="(openScene(row), close())"><Icon name="flask" :size="15" /> {{ t('Открыть сохранённый график') }}</button>
+            <button v-else class="menu-item" @click="(toPosition(row), close())"><Icon name="long" :size="15" /> {{ t('Позицией на график: двигать стоп и цель') }}</button>
             <template v-if="otherBooks(row).length">
               <div class="menu-sep" />
               <div class="jp-cap">{{ t('Вести ещё и в журнале') }}</div>

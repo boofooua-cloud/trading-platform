@@ -22,7 +22,8 @@ import (
 //	GET    /v1/push/key                          → {key}     открытый ключ VAPID для подписки
 //	PUT    /v1/push       PushSubscription.toJSON()
 //	DELETE /v1/push                              → {device}
-//	PUT    /v1/alerts     {alerts:[…]}           → {fired, rejected, watching}  полный набор оповещений
+//	PUT    /v1/alerts     {alerts:[…]}           → {fired, rejected, watching}  полный набор оповещений;
+//	       у оповещения кроме цены и стороны — условие (cond), «каждый раз» (repeat), срок (expires), название и сообщение
 //	POST   /v1/test                              — тестовое уведомление во все каналы
 //	GET    /healthz                              — сервер жив
 type API struct {

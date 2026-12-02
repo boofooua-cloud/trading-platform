@@ -4,17 +4,17 @@ import { dayInTz, dayStartSec, LOCAL_TZ } from '../../../src/lib/tzoffset'
 import { entriesFromSetups, isFilled, levelsOf, parseTestText, type TestBook, type TestEntry } from '../../../src/lib/tests'
 import { addEntries, evaluateTests, tests } from '../../../src/stores/tests'
 import { sortTrades } from '../core/pack'
-import type { Trade } from '../core/types'
+import { isTestAcct, TEST_PREFIX, type Trade } from '../core/types'
 import { state, trades } from './journal'
 
 /**
- * Журналы тестов в журнале сделок — отдельные «счета»: их записи становятся сделками, и на них
- * работают те же сводки, список, календарь и риск. Один риск записи — riskUsd долларов журнала,
- * поэтому тесты сравнимы между собой и с настоящими счетами. Хранит их терминал (общее хранилище),
- * здесь они только читаются: в синхронизацию журнала и в базу сделок не попадают.
+ * Журналы тестов в журнале сделок — отдельные «счета»: их записи становятся сделками, и в режиме
+ * «Тесты · R» на них работают те же сводки, список, календарь и риск. Результат — в рисках.
+ * Хранит их терминал (общее хранилище), здесь они только читаются: среди счетов пользователя,
+ * в синхронизации журнала и в базе сделок их нет.
  */
-export const TEST_PREFIX = 'tj_'
-export const isTest = (acct: string) => acct.startsWith(TEST_PREFIX)
+export { TEST_PREFIX }
+export const isTest = isTestAcct
 export const testAcct = (book: string) => TEST_PREFIX + book
 export const bookIdOf = (acct: string) => acct.slice(TEST_PREFIX.length)
 /** идентификатор записи теста по идентификатору её сделки; '' — это не сделка теста */
@@ -26,7 +26,8 @@ export function tradeOfEntry(e: TestEntry, b: TestBook): Trade | null {
   if (!isFilled(r)) return null
   const l = levelsOf(e, b)
   if (!(l.risk > 0)) return null
-  const qty = b.riskUsd / l.risk
+  // объём — единица, делённая на риск: результат сделки равен её итогу в R
+  const qty = 1 / l.risk
   const closed = r.st !== 'open'
   const exit = closed ? (r.px ?? l.entry) : 0
   return {
@@ -40,7 +41,7 @@ export function tradeOfEntry(e: TestEntry, b: TestBook): Trade | null {
     exit,
     qty,
     vol: qty * l.entry + (closed ? qty * exit : 0),
-    gross: closed ? r.r * b.riskUsd : 0,
+    gross: closed ? r.r : 0,
     fee: 0,
     funding: 0,
     fills: closed ? 2 : 1,
@@ -49,26 +50,17 @@ export function tradeOfEntry(e: TestEntry, b: TestBook): Trade | null {
 
 function rebuild() {
   const want = new Set(tests.books.map((b) => testAcct(b.id)))
-  for (let i = state.accounts.length - 1; i >= 0; i--) {
-    const a = state.accounts[i]
-    if (a.test && !want.has(a.id)) {
-      state.accounts.splice(i, 1)
-      delete trades[a.id]
-    }
-  }
+  for (const id of Object.keys(trades)) if (isTest(id) && !want.has(id)) delete trades[id]
   for (const b of tests.books) {
-    const id = testAcct(b.id)
-    const have = state.accounts.find((a) => a.id === id)
-    if (have) Object.assign(have, { label: b.name, color: b.color })
-    else state.accounts.push({ id, exchange: 'binance', label: b.name, hint: '', addedAt: 0, test: true, color: b.color })
     const list: Trade[] = []
     for (const e of tests.entries) {
       if (e.book !== b.id) continue
       const tr = tradeOfEntry(e, b)
       if (tr) list.push(tr)
     }
-    trades[id] = sortTrades(list)
+    trades[testAcct(b.id)] = sortTrades(list)
   }
+  state.rev++
 }
 
 let timer = 0

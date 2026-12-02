@@ -319,8 +319,8 @@ export default {
   'В окне синхронизации можно задать свой список ретрансляторов — по одному в строке.':
     'In the sync window you can set your own list of relays, one per line.',
   'Журнал сделок': 'Trade journal',
-  'В журнале — статистика по вашим сделкам на бирже. Он открывается с верхней панели, а на телефоне — из меню «Ещё».':
-    'The journal holds statistics on your exchange trades. Open it from the top bar, or from the More menu on a phone.',
+  'В журнале — статистика по вашим сделкам на бирже. Переключатель «Графики | Журнал» стоит слева на верхней панели, а на телефоне — первым в меню «Ещё».':
+    'The journal holds statistics on your exchange trades. The Charts | Journal switch sits on the left of the top bar, and at the top of the More menu on a phone.',
   'Рисование на телефоне': 'Drawing on a phone',
   'Карандаш на верхней панели открывает инструменты рисования — полосой под графиком.':
     'The pencil on the top bar opens the drawing tools as a strip under the chart.',
@@ -359,4 +359,8 @@ export default {
   'В симуляторе оповещение о цене — учебное: когда цена дойдёт до уровня, проигрывание встанет, строка подсветится, а кнопка «Открыть график» покажет монету.': 'In the simulator a price alert is a practice one: when price reaches the level the replay pauses, the row lights up, and “Open chart” shows the coin.',
   'Журнал и симулятор на телефоне': 'Journal and simulator on a phone',
   'В меню «ещё» есть «Журнал по дням и симулятор»: записи журнала тестов за день, а нажатие на строку открывает график в этот день.': 'The “more” menu has “Journal by day and simulator”: the day\'s test journal entries, and tapping a row opens the chart on that day.',
+  'Оповещение при каждом пересечении': 'An alert on every crossing',
+  'У оповещения есть настройки: условие, срок, сообщение и «Каждый раз» — оно остаётся и срабатывает при каждом пересечении. Откройте их шестерёнкой.': 'An alert has settings: condition, expiration, message and Every time — it stays and fires on every crossing. Open them with the gear.',
+  'Журнал тестов': 'Test journal',
+  'Кнопка с колбой сохраняет в журнал тестов то, что на экране: раскладку, масштаб, уровни и все видимые позиции. В журнале они — сделки с итогом в R.': 'The flask button saves what is on screen to the test journal: layout, scale, levels and every visible position. In the journal they are trades with a result in R.',
 } satisfies Record<string, string>

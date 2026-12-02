@@ -14,8 +14,6 @@ import { detectBridge, prefs, refresh, removeAccount, setDemo, state, trades, ty
 import { cloud } from '../store/sync'
 import { ui } from '../store/view'
 
-/** журналы тестов — тоже «счета» журнала, но управляют ими в разделе «Тесты» */
-const realAccounts = computed(() => state.accounts.filter((a) => !a.test))
 const confirmId = ref('')
 const checking = ref(false)
 
@@ -132,9 +130,9 @@ const browser = ref<'chromium' | 'firefox' | 'safari'>(/Firefox\//.test(ua) ? 'f
 
     <section class="card">
       <h3>{{ t('Счета') }}</h3>
-      <p v-if="!realAccounts.length" class="muted none-l">{{ collector.info?.on ? t('Счетов пока нет. Добавьте ключ в расширении или на сервере сбора, подключите синхронизацию с другим устройством или включите демо-данные.') : t('Счетов пока нет. Добавьте ключ в расширении, подключите синхронизацию с другим устройством или включите демо-данные.') }}</p>
+      <p v-if="!state.accounts.length" class="muted none-l">{{ collector.info?.on ? t('Счетов пока нет. Добавьте ключ в расширении или на сервере сбора, подключите синхронизацию с другим устройством или включите демо-данные.') : t('Счетов пока нет. Добавьте ключ в расширении, подключите синхронизацию с другим устройством или включите демо-данные.') }}</p>
       <ul v-else class="acct-list">
-        <li v-for="a in realAccounts" :key="a.id" class="acct-row">
+        <li v-for="a in state.accounts" :key="a.id" class="acct-row">
           <div class="acct-main">
             <span class="tag" :class="a.exchange">{{ EXCHANGES.find((x) => x.id === a.exchange)?.name }}</span>
             <b>{{ a.label }}</b>

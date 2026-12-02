@@ -9,6 +9,7 @@ import { app, currentTab, isPhone, paneCount, toast } from './app'
 import { addDrawing, drawings, selection, type Drawing } from './drawings'
 import { dateFocus } from './sync'
 import { ensureM1, m1, sim, simNow, startSim, stopSim } from './sim'
+import { embedded } from '../lib/embed'
 import { addEntries, bookOf, ensureBook, evaluateTests, tests } from './tests'
 import { chartAt } from '../chart/registry'
 import { learn } from './tips'
@@ -260,13 +261,13 @@ export function addPositionToTests(d: Drawing, ref: SymbolRef, bookId?: string) 
   if ((d.type !== 'long' && d.type !== 'short') || d.pts.length < 3) return
   const book = (bookId && bookOf(bookId)) || ensureBook(t('Тесты'))
   const fresh = entryFromDrawing(d, ref, book.id)
-  const have = tests.entries.find((e) => e.book === book.id && e.dr === d.id)
+  const have = tests.entries.find((e) => e.book === book.id && e.dr === d.id && !e.sc)
   if (have) {
     Object.assign(have, { side: fresh.side, day: fresh.day, t: fresh.t, until: fresh.until, entry: fresh.entry, stop: fresh.stop, target: fresh.target })
     toast(t('Запись в журнале «{name}» обновлена', { name: book.name }))
   } else {
     // та же позиция в другом журнале — это одна ситуация: её потом можно сравнить
-    const twin = tests.entries.find((e) => e.dr === d.id)
+    const twin = tests.entries.find((e) => e.dr === d.id && !e.sc)
     if (twin) {
       fresh.sit = twin.sit ??= uid()
       learn('tests-many')
@@ -308,7 +309,7 @@ export function addTestsFromText(text: string, bookId?: string): boolean {
 export function materialize(e: TestEntry): boolean {
   const book = bookOf(e.book)
   const key = symbolKey({ exchange: e.ex, market: e.mk, symbol: e.sym })
-  if (!book || (e.dr && drawings[key]?.some((d) => d.id === e.dr))) return false
+  if (!book || e.sc || (e.dr && drawings[key]?.some((d) => d.id === e.dr))) return false
   const g = testGhost(e, book)
   const d: Drawing = { ...g, id: uid(), pts: [{ t: e.t, p: g.pts[0].p }, { t: Math.max(e.until, e.t + 3600), p: g.pts[1].p }, { t: e.t, p: g.pts[2].p }] }
   addDrawing(key, d)
@@ -317,18 +318,20 @@ export function materialize(e: TestEntry): boolean {
 }
 
 /** В каких журналах уже есть эта позиция */
-export const booksOfDrawing = (id: string) => tests.entries.filter((e) => e.dr === id).map((e) => e.book)
+export const booksOfDrawing = (id: string) => tests.entries.filter((e) => e.dr === id && !e.sc).map((e) => e.book)
 
 // позицию на графике подвинули — её записи в журналах следуют за ней
 let syncTimer = 0
 watch(
   drawings,
   () => {
+    if (embedded) return
     clearTimeout(syncTimer)
     syncTimer = window.setTimeout(() => {
       let changed = false
       for (const e of tests.entries) {
-        if (!e.dr) continue
+        // запись с сохранённых графиков — снимок: за рисунком она не следует
+        if (!e.dr || e.sc) continue
         const d = drawings[symbolKey({ exchange: e.ex, market: e.mk, symbol: e.sym })]?.find((x) => x.id === e.dr)
         if (!d || d.pts.length < 3 || (d.type !== 'long' && d.type !== 'short')) continue
         const side = d.type === 'long' ? 1 : -1

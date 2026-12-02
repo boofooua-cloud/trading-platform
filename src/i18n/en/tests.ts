@@ -82,4 +82,5 @@ export default {
   'по сроку': 'timed out',
   'не дошла': 'not filled',
   'нет свечей': 'no candles',
+  'Открыть сохранённый график': 'Open the saved chart',
 } satisfies Record<string, string>

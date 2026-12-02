@@ -29,9 +29,6 @@ export interface AccountView extends Account {
   unchecked?: boolean
   /** глубина истории серверного счёта, дней (у счетов моста она в prefs.depths) */
   depthDays?: number
-  /** журнал тестов (store/testbooks.ts): сделки «на бумаге», на устройстве не сохраняется и не синхронизируется */
-  test?: boolean
-  color?: string
 }
 
 export interface Job {
@@ -66,13 +63,19 @@ export const notes = reactive<Record<string, Note & { o: number }>>({})
 export const prefs = reactive({
   /** период и счета для списка сделок и журнала (у досок они свои) */
   range: { id: '30d' } as Period,
-  /** пусто — все настоящие счета (журналы тестов выбираются явно) */
+  /** пусто — все счета */
   accounts: [] as string[],
   /** на сколько дней назад грузить историю при первом подключении счёта; 0 — всю, что отдаёт биржа */
   depthDays: 180,
   /** глубина истории отдельных счетов (выбрана на вкладке «Счета» или взята общая при подключении) */
   depths: {} as Record<string, number>,
   demo: false,
+  /** открыт журнал тестов: вместо сделок с биржи — позиции с сохранённых графиков, результат в R */
+  tests: false,
+  /** какие журналы тестов показаны в этом режиме; пусто — все */
+  testBooks: [] as string[],
+  /** период списка сделок в журнале тестов (у него свой: тесты делают на давней истории) */
+  testRange: { id: 'all' } as Period,
   ...load<object>('j:prefs', {}),
 })
 watch(prefs, () => save('j:prefs', prefs), { deep: true })
@@ -87,7 +90,7 @@ export const quarterOf = (ms: number) => Math.floor(ms / (91 * 86_400_000))
 // ---------- загрузка сохранённого ----------
 
 export const persistAccounts = () => {
-  kvSet('accounts', JSON.parse(JSON.stringify(state.accounts.filter((a) => !a.demo && !a.test))))
+  kvSet('accounts', JSON.parse(JSON.stringify(state.accounts.filter((a) => !a.demo))))
   kvSet('removed', [...state.removed])
   kvSet('pulled', { ...state.pulled })
 }
@@ -291,7 +294,10 @@ function cleanNote(raw: Partial<Note> & { o?: number }, open: number): (Note & {
   if (cat) n.cat = cat
   const out = String(raw.out ?? '').slice(0, 4000)
   if (out.trim()) n.out = out
-  return n.tags.length || n.text.trim() || n.exits || n.cat || n.out ? n : null
+  const price = (v: unknown) => (typeof v === 'number' && isFinite(v) && v > 0 ? v : undefined)
+  if (price(raw.sl)) n.sl = price(raw.sl)
+  if (price(raw.tp)) n.tp = price(raw.tp)
+  return n.tags.length || n.text.trim() || n.exits || n.cat || n.out || n.sl || n.tp ? n : null
 }
 
 export function setNote(trade: Trade, patch: Partial<Note>) {

@@ -10,7 +10,7 @@ import { fmtDate, fmtMoney, fmtPrice, fmtQty, fmtTime } from '../lib/format'
 import { plural, t } from '../lib/i18n'
 import type { Board } from '../store/boards'
 import { settings } from '../store/extras'
-import { marks, snapshots, tzMin } from '../store/journal'
+import { marks, prefs, snapshots, tzMin } from '../store/journal'
 import { accountName, labelCtx, periodLabel, ui, widgetData, type BoardData } from '../store/view'
 import ColumnBars, { type Column } from './ColumnBars.vue'
 import MonthGrid from './MonthGrid.vue'
@@ -33,7 +33,8 @@ const def = computed(() => metricOf(w.value.metric))
 const own = computed(() => widgetData(props.data, props.board, w.value))
 const fmt = (v: number) => fmtMetric(w.value.metric, v)
 const axis = (v: number) => fmtAxis(def.value.unit, v)
-const title = computed(() => widgetTitle(w.value))
+// в журнале тестов результат в рисках: «($)» в названии виджета — это «(R)»
+const title = computed(() => (prefs.tests && !w.value.title ? widgetTitle(w.value).replace(/\(\$\)/g, '(R)') : widgetTitle(w.value)))
 const hint = computed(() => METRIC_HINTS[w.value.metric]?.() ?? '')
 const kind = computed(() => w.value.special ?? (w.value.dim ? w.value.view : 'number'))
 /** показатель «прибыль/убыток» — красим по знаку; иначе один цвет */

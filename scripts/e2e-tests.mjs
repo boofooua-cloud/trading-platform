@@ -2,7 +2,7 @@
 // рыночных данных Binance, как scripts/e2e-chart.mjs):
 //   npm run build && node scripts/e2e-tests.mjs [--shots папка]
 // - журнал (сборка dist): список из 27 строк вставляется в раздел «Тесты» — 24 записи, три повтора,
-//   результаты считаются по свечам; журнал тестов выбирается в «С чем работаем»;
+//   результаты считаются по свечам; журналы тестов показывает переключатель «Тесты · R»;
 // - терминал: вкладка «Журнал» показывает записи дня, строка открывает монету в этот день,
 //   запись рисуется на графике позицией;
 // - симулятор: все окна идут по времени вместе и не заглядывают вперёд, шаг по свечам,
@@ -127,7 +127,7 @@ try {
   else await jp.keyboard.press('Escape')
   check((await stored()).entries.length === 24, 'журнал: повторная вставка того же списка ничего не добавляет')
   await jp.keyboard.press('Escape')
-  // второй журнал тестов; тесты не подмешиваются в сводку сами — их отмечают в «С чем работаем»
+  // второй журнал тестов; тесты не подмешиваются в сводку сами — их показывает режим «Тесты · R»
   await jp.getByRole('main').getByRole('button', { name: 'Журнал', exact: true }).click()
   await sleep(400)
   await shot(jp, '3a-journal-rules')
@@ -135,10 +135,20 @@ try {
   await sleep(600)
   check((await stored()).books.length === 2, 'журнал: можно завести второй журнал тестов')
   await jp.locator('nav button.tab', { hasText: 'Сводка' }).click()
+  check((await jp.locator('.achip.test').count()) === 0, 'журнал: в режиме «Биржа» журналов тестов в сводке нет')
+  await jp.locator('.mode button').last().click()
+  await sleep(600)
+  await shot(jp, '3-journal-mode')
+  check((await jp.locator('.achip.test').count()) === 2, 'журнал: в режиме «Тесты · R» журналы тестов выбираются плашками', String(await jp.locator('.achip.test').count()))
   await jp.locator('[data-test="sources"]').click()
   await sleep(300)
-  await shot(jp, '3-journal-sources')
-  check((await jp.locator('.src-pop .achip.test').count()) === 2, 'журнал: журналы тестов выбираются в «С чем работаем»', String(await jp.locator('.src-pop .achip.test').count()))
+  check((await jp.locator('.src-pop .achip.test').count()) === 2, 'журнал: «С чем работаем» в шапке выбирает журналы тестов')
+  await jp.keyboard.press('Escape')
+  await jp.locator('nav button.tab', { hasText: 'Сделки' }).click()
+  await jp.waitForSelector('table tbody tr', { timeout: 15000 }).catch(() => {})
+  const rowsN = await jp.locator('table tbody tr').count()
+  check(rowsN > 0, 'журнал: записи журнала тестов — сделки в списке, результат в R', String(rowsN))
+  await jp.locator('.mode button').first().click()
   st = await stored()
   st.books.length = 1
   await jp.context().close()

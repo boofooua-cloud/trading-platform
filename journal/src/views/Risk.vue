@@ -9,8 +9,8 @@ import { netOf } from '../core/types'
 import { fmtDate, fmtMoney, fmtTime } from '../lib/format'
 import { plural, t } from '../lib/i18n'
 import { settings } from '../store/extras'
-import { marks, prefs, tzMin } from '../store/journal'
-import { allTrades, equityOf, listRange, shownAccounts, ui } from '../store/view'
+import { marks, tzMin } from '../store/journal'
+import { allTrades, equityOf, listPeriod, listRange, shownAccounts, ui } from '../store/view'
 
 /**
  * Риск-менеджмент: личные лимиты, их состояние на сегодня, нарушения в истории и бэктест —
@@ -66,7 +66,7 @@ const diff = computed(() => result.value.limited - result.value.actual)
 <template>
   <div class="rk">
     <div class="bar">
-      <PeriodPicker v-model="prefs.range" />
+      <PeriodPicker v-model="listPeriod" />
       <AccountChips />
     </div>
 

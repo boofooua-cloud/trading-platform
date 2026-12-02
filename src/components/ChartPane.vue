@@ -151,7 +151,7 @@ watch(() => m1[key.value], () => ctrl.value?.simApply(simNow.value))
 /** Цена, от которой считается сторона оповещения: в симуляции — её цена, а не живая */
 const lastPrice = (fallback: number) => (sim.on ? simPrice(pane.symbol) : tickers[key.value]?.last) ?? ctrl.value?.legend.value?.c ?? fallback
 
-const alertPrices = computed(() => shownAlerts.value.filter((a) => a.active && symbolKey(a.ref) === key.value).map((a) => a.price))
+const alertPrices = computed(() => shownAlerts.value.filter((a) => a.active && symbolKey(a.ref) === key.value).map((a) => ({ price: a.price, repeat: a.repeat })))
 watch(alertPrices, (p) => ctrl.value?.setAlertLines(p))
 
 // ---------- рисунки ----------
@@ -301,7 +301,7 @@ function onContext(e: MouseEvent) {
   })
   menu.alertId = near?.id ?? ''
   menu.x = Math.min(e.clientX - r.left, r.width - 250)
-  menu.y = Math.min(e.clientY - r.top, r.height - 170)
+  menu.y = Math.min(e.clientY - r.top, r.height - 205)
   menu.open = true
 }
 function closeMenu(e: Event) {
@@ -310,6 +310,11 @@ function closeMenu(e: Event) {
 function menuAlert() {
   addAlert(pane.symbol, +menu.price.toFixed(precision.value), lastPrice(menu.price))
   toast(t('Оповещение: {symbol} {price}', { symbol: pane.symbol.symbol, price: fmtPrice(menu.price, precision.value) }))
+  menu.open = false
+}
+/** Окно настроек: условие, «каждый раз», срок, сообщение — для нового оповещения или того, что под курсором */
+function menuAlertSettings() {
+  app.alertEdit = { id: menuAlertItem.value?.id, ref: { ...pane.symbol }, price: +menu.price.toFixed(precision.value) }
   menu.open = false
 }
 const menuAlertItem = computed(() => (menu.alertId ? paneAlerts.value.find((a) => a.id === menu.alertId) : undefined))
@@ -431,6 +436,9 @@ function openGoTo() {
         <Icon name="trash" :size="16" />{{ t('Удалить оповещение на {price}', { price: fmtPrice(menuAlertItem.price, precision) }) }}
       </button>
       <button class="menu-item" @click="menuAlert"><Icon name="bell" :size="16" />{{ t('Оповещение на {price}', { price: fmtPrice(menu.price, precision) }) }}</button>
+      <button class="menu-item" @click="menuAlertSettings">
+        <Icon name="gear" :size="16" />{{ menuAlertItem ? t('Настроить оповещение на {price}…', { price: fmtPrice(menuAlertItem.price, precision) }) : t('Оповещение с настройками…') }}
+      </button>
       <button class="menu-item" @click="menuLine"><Icon name="hline" :size="16" />{{ t('Линия на {price}', { price: fmtPrice(menu.price, precision) }) }}</button>
       <div class="menu-sep" />
       <button class="menu-item" @click="menuReset"><Icon name="maximize" :size="16" />{{ t('Сбросить масштаб') }}</button>

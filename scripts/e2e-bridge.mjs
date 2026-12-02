@@ -194,11 +194,12 @@ try {
   await page.keyboard.press('Escape')
   await page.waitForTimeout(300)
   check('причина входа появилась в списке сделок', (await page.locator('.tbl .tg', { hasText: '#пробой' }).count()) >= 1)
-  const link = await page.evaluate(() => {
-    document.querySelector('.tbl tbody tr:nth-child(4)').click()
-    return new Promise((r) => setTimeout(() => r(document.querySelector('.dr-chart')?.href ?? ''), 200))
-  })
-  check('ссылка на график tvx ведёт в терминал', link.startsWith(`http://localhost:${SITE_PORT}/trading-platform/?q=`) && /futures/.test(decodeURIComponent(link)), decodeURIComponent(link))
+  // график сделки открывается в окне поверх журнала: терминал во встроенном режиме, со сделкой в адресе
+  await page.evaluate(() => document.querySelector('.tbl tbody tr:nth-child(4)').click())
+  await page.click('.dr-chart')
+  const frame = (await page.locator('.cm-frame').getAttribute('src')) ?? ''
+  check('график tvx открывается в окне журнала, со сделкой', frame.startsWith(`http://localhost:${SITE_PORT}/trading-platform/?embed=1#trade=`), frame)
+  await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
 
   // ---------- доска: каталог, свой набор виджетов, перестановка ----------
@@ -312,7 +313,9 @@ try {
     await p2.click('.btab:nth-child(4)')
     await p2.waitForTimeout(300)
     check('правило риска дошло до телефона', (await p2.inputValue('.rk-rule >> nth=1 >> input')) === '30')
-    await p2.click('.top .only-phone')
+    // «Счета» на телефоне — первым пунктом меню «Ещё» в шапке
+    await p2.click('.top .more')
+    await p2.click('.top .pop-panel .menu-item >> nth=0')
     const acctText = (await p2.textContent('.acct-list').catch(() => '')) ?? ''
     check('на телефоне счета помечены как «ключ на другом устройстве»', /ключ на другом устройстве/.test(acctText))
     await p2.click('.btab:nth-child(1)')

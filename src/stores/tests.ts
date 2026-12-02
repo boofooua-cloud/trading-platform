@@ -1,6 +1,9 @@
 import { computed, reactive } from 'vue'
 import { KLINE_TFS, klinesFrom } from '../lib/klines'
 import { load, persist } from '../lib/storage'
+import { embedded } from '../lib/embed'
+import { loadTest, saveTest } from '../lib/testJournal'
+import type { TestEntry as SceneEntry } from '../lib/scene'
 import { BOOK_COLORS, DAY_SEC, DEFAULT_BOOK, entryKey, freshResult, levelsOf, resultValid, uid, walk, type TestBook, type TestEntry, type TestResult } from '../lib/tests'
 
 /**
@@ -49,7 +52,8 @@ function cleanEntry(raw: Partial<TestEntry> | undefined): TestEntry | null {
   if (Number(raw.target) > 0) e.target = Number(raw.target)
   if (raw.note) e.note = String(raw.note).slice(0, 2000)
   if (raw.sit) e.sit = String(raw.sit).slice(0, 16)
-  if (raw.dr) e.dr = String(raw.dr).slice(0, 16)
+  if (raw.dr) e.dr = String(raw.dr).slice(0, 24)
+  if (raw.sc) e.sc = String(raw.sc).slice(0, 32)
   if (raw.res && typeof raw.res === 'object' && typeof raw.res.k === 'string') e.res = raw.res as TestResult
   return e
 }
@@ -116,6 +120,85 @@ export function addEntries(list: TestEntry[]) {
 export function removeEntry(id: string) {
   const i = tests.entries.findIndex((e) => e.id === id)
   if (i >= 0) tests.entries.splice(i, 1)
+}
+
+/**
+ * Удаляет запись; если она взята с сохранённых графиков — убирает позицию и оттуда, иначе запись
+ * вернулась бы при следующей сверке со сценой.
+ */
+export async function dropEntry(id: string) {
+  const e = tests.entries.find((x) => x.id === id)
+  removeEntry(id)
+  if (!e?.sc || !e.dr) return
+  try {
+    const scene = await loadTest(e.sc)
+    if (!scene || !scene.list.some((p) => p.id === e.dr)) return
+    scene.list = scene.list.filter((p) => p.id !== e.dr)
+    await saveTest(scene)
+  } catch {
+    /* база журнала недоступна — запись удалена только здесь */
+  }
+}
+
+// ---------- сохранённые графики ----------
+
+/** идентификатор записи позиции сцены: один и тот же на всех устройствах */
+export const sceneEntryId = (scene: string, pos: string) => `${scene}-${pos}`
+
+/**
+ * Приводит записи в соответствие сохранённым графикам: каждая позиция сцены — запись журнала тестов
+ * (журнал сцены или журнал по умолчанию). Позицию убрали из сцены — уходит и запись. Возвращает,
+ * изменилось ли что-нибудь. dayOf — день по моменту времени в поясе графиков.
+ */
+export function syncSceneEntries(scene: SceneEntry, dayOf: (sec: number) => string, defaultName: string): boolean {
+  const book = bookOf(scene.book ?? '') ?? ensureBook(defaultName)
+  let changed = false
+  const keep = new Set<string>()
+  for (const p of scene.list) {
+    if (!(p.entry > 0) || !(p.stop > 0) || !(p.target > 0)) continue
+    const id = sceneEntryId(scene.id, p.id)
+    // позицию уже ведут в этом журнале (колба на её панели) — второй записи не нужно
+    if (tests.entries.some((e) => e.dr === p.id && !e.sc && e.book === book.id)) continue
+    keep.add(id)
+    const fresh = {
+      book: book.id,
+      ex: p.ref.exchange,
+      mk: p.ref.market,
+      sym: p.ref.symbol,
+      side: (p.side === 'long' ? 1 : -1) as 1 | -1,
+      day: dayOf(p.t),
+      t: p.t,
+      until: Math.max(p.t2, p.t + 60),
+      entry: p.entry,
+      stop: p.stop,
+      target: p.target,
+    }
+    const have = tests.entries.find((e) => e.id === id)
+    if (!have) {
+      tests.entries.push({ id, ...fresh, dr: p.id, sc: scene.id, at: scene.at || Date.now() })
+      changed = true
+    } else if ((Object.keys(fresh) as (keyof typeof fresh)[]).some((k) => have[k] !== fresh[k])) {
+      Object.assign(have, fresh)
+      changed = true
+    }
+  }
+  for (let i = tests.entries.length - 1; i >= 0; i--) {
+    const e = tests.entries[i]
+    if (e.sc === scene.id && !keep.has(e.id)) {
+      tests.entries.splice(i, 1)
+      changed = true
+    }
+  }
+  return changed
+}
+
+/** Запись, по которой ведётся позиция сохранённых графиков: своя или уже заведённая с панели позиции */
+export const entryOfPos = (sceneId: string, posId: string) =>
+  tests.entries.find((e) => e.id === sceneEntryId(sceneId, posId)) ?? tests.entries.find((e) => e.dr === posId && !e.sc)
+
+/** Сохранённые графики удалены — их записи тоже */
+export function dropSceneEntries(sceneId: string) {
+  for (let i = tests.entries.length - 1; i >= 0; i--) if (tests.entries[i].sc === sceneId) tests.entries.splice(i, 1)
 }
 
 export function patchEntry(id: string, patch: Partial<Pick<TestEntry, 'entry' | 'stop' | 'target' | 'note' | 'side'>>) {
@@ -231,6 +314,8 @@ function pump() {
  * (те — не чаще раза в несколько минут). only — только эти записи; force — не ждать паузы.
  */
 export function evaluateTests(only?: TestEntry[], force = false) {
+  // график в окне журнала ничего не считает и не сохраняет: этим занят сам журнал
+  if (embedded) return
   const now = Date.now()
   for (const e of only ?? tests.entries) {
     const b = bookOf(e.book)

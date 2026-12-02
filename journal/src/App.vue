@@ -1,23 +1,27 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import Icon from '../../src/components/Icon.vue'
+import ProductSwitch from '../../src/components/ProductSwitch.vue'
+import Popover from './components/Popover.vue'
 import { load, save } from '../../src/lib/storage'
 import { onWake } from '../../src/lib/wake'
 import SyncDialog from './components/SyncDialog.vue'
 import TipCard from './components/TipCard.vue'
 import AccountChips from './components/AccountChips.vue'
-import Popover from './components/Popover.vue'
+import { tests as books } from '../../src/stores/tests'
+import ChartModal from './components/ChartModal.vue'
 import TradeDrawer from './components/TradeDrawer.vue'
-import { i18n, plural, t } from './lib/i18n'
+import { i18n, t } from './lib/i18n'
 import { boards, initBoards } from './store/boards'
 import { startBridgeConfig } from './store/bridgeConfig'
 import { initExtras } from './store/extras'
+import { initTests } from './store/tests'
+import { startTests } from './store/testbooks'
 import { pollCollector, refreshServer, startCollector } from './store/collector'
 import { init, pollNow, prefs, setDemo, refresh, state } from './store/journal'
 import { cloud, startSync } from './store/sync'
-import { startTests } from './store/testbooks'
 import { startTips, tips, toggleTips } from './store/tips'
-import { accountOf, shownAccounts, tvxHome, ui, type Tab } from './store/view'
+import { shownBooks, tvxHome, ui, type Tab } from './store/view'
 import Accounts from './views/Accounts.vue'
 import Board from './views/Board.vue'
 import Journal from './views/Journal.vue'
@@ -31,12 +35,12 @@ const TABS: { id: Tab; label: () => string; icon: string }[] = [
   { id: 'trades', label: () => t('Сделки'), icon: 'list' },
   { id: 'journal', label: () => t('Журнал'), icon: 'columns' },
   { id: 'risk', label: () => t('Риск'), icon: 'gauge' },
-  { id: 'tests', label: () => t('Тесты'), icon: 'flask' },
   { id: 'notes', label: () => t('Заметки'), icon: 'note' },
+  { id: 'tests', label: () => t('Тесты'), icon: 'flask' },
   { id: 'accounts', label: () => t('Счета'), icon: 'lock' },
 ]
-/** в нижней панели телефона — пять разделов; «Счета» и «Тесты» там открываются значками в шапке */
-const PHONE_TABS = TABS.filter((x) => x.id !== 'accounts' && x.id !== 'tests')
+/** в нижней панели телефона — шесть разделов; «Счета» там — в меню «Ещё» в шапке */
+const PHONE_TABS = TABS.filter((x) => x.id !== 'accounts')
 
 // ---------- тема: по умолчанию как в tvx, переключается отдельно ----------
 
@@ -52,6 +56,7 @@ watch(
   },
   { immediate: true },
 )
+const toggleLang = () => (i18n.lang = i18n.lang === 'ru' ? 'en' : 'ru')
 function toggleTheme() {
   theme.value = theme.value === 'dark' ? 'light' : 'dark'
   save('j:theme', theme.value)
@@ -94,7 +99,7 @@ onMounted(async () => {
   fromHash()
   window.addEventListener('hashchange', fromHash)
   // доски и настройки поднимаются до синхронизации: она сразу сверяет их с другими устройствами
-  await Promise.all([init(), initBoards(), initExtras()])
+  await Promise.all([init(), initBoards(), initExtras(), initTests()])
   startTests()
   startSync()
   startBridgeConfig()
@@ -109,67 +114,93 @@ onMounted(async () => {
   setInterval(() => (ui.now = Date.now()), 60_000)
 })
 
-const empty = computed(() => state.ready && !state.accounts.length)
+// в журнале тестов счета не нужны: сделки берутся из сохранённых графиков
+const empty = computed(() => state.ready && !state.accounts.length && !prefs.tests)
 /** разделы, которым нужны сделки: без счетов вместо них — приветствие */
-const dataTab = computed(() => ui.tab !== 'accounts' && ui.tab !== 'notes' && ui.tab !== 'tests')
-
-// ---------- с чем работаем: счета и журналы тестов ----------
-
-/** Подпись кнопки выбора: название единственного источника либо их число */
+/** сколько источников в нынешнем режиме и что из них выбрано — подпись кнопки «С чем работаем» */
+const sourceCount = computed(() => (prefs.tests ? books.books.length : state.accounts.length))
 const sourceLabel = computed(() => {
-  const ids = shownAccounts.value
-  if (ids.length === 1) return accountOf(ids[0])?.label ?? ''
-  const tests = ids.filter((id) => accountOf(id)?.test).length
-  const real = ids.length - tests
-  return [real ? plural(real, ['счёт', 'счёта', 'счетов'], ['account', 'accounts']) : '', tests ? plural(tests, ['тест', 'теста', 'тестов'], ['test', 'tests']) : ''].filter(Boolean).join(' + ')
+  const all = prefs.tests ? books.books.map((b) => ({ id: b.id, name: b.name })) : state.accounts.map((a) => ({ id: a.id, name: a.label }))
+  const picked = prefs.tests ? shownBooks() : prefs.accounts
+  const on = all.filter((x) => !picked.length || picked.includes(x.id))
+  if (on.length === all.length) return prefs.tests ? t('Все журналы') : t('Все счета')
+  return on.length === 1 ? on[0].name : t('{n} из {m}', { n: on.length, m: all.length })
 })
-const onlyTests = computed(() => shownAccounts.value.length > 0 && shownAccounts.value.every((id) => accountOf(id)?.test))
+const dataTab = computed(() => ui.tab !== 'accounts' && ui.tab !== 'notes' && ui.tab !== 'tests')
 const loaded = computed(() => state.ready && boards.loaded)
 </script>
 
 <template>
   <div class="app">
     <header class="top">
-      <a class="brand" :href="tvxHome()" :title="t('Открыть терминал tvx')">
-        <img src="/icon.svg" width="26" height="26" alt="" />
-        <span class="brand-name">tvx <span class="muted">{{ t('журнал') }}</span></span>
-      </a>
+      <!-- графики и журнал — две части tvx; переключатель стоит первым, как и в верхней панели терминала -->
+      <ProductSwitch
+        class="products"
+        current="journal"
+        :href="tvxHome()"
+        :labels="{ charts: t('Графики'), journal: t('Журнал') }"
+        :hint="t('Открыть терминал tvx')"
+        :label="t('Части tvx')"
+        :compact-below="1280"
+      />
       <nav class="tabs" :aria-label="t('Разделы')">
-        <button v-for="x in TABS" :key="x.id" class="tab" :class="{ on: ui.tab === x.id }" @click="ui.tab = x.id">
+        <button v-for="x in TABS" :key="x.id" class="tab" :class="{ on: ui.tab === x.id }" :title="x.label()" @click="ui.tab = x.id">
           <Icon :name="x.icon" :size="18" /><span>{{ x.label() }}</span>
           <i v-if="x.id === 'accounts' && failed" class="dot-warn" />
         </button>
       </nav>
+      <div class="mode" role="radiogroup" :aria-label="t('Какой журнал открыт')">
+        <button role="radio" :aria-checked="!prefs.tests" :class="{ on: !prefs.tests }" :title="t('Сделки с биржи, результат в долларах')" @click="prefs.tests = false">{{ t('Биржа') }}</button>
+        <button role="radio" :aria-checked="prefs.tests" :class="{ on: prefs.tests }" :title="t('Журналы тестов: сделки «на бумаге», результат в R')" @click="prefs.tests = true"><Icon name="flask" :size="14" />{{ t('Тесты') }}<span class="mode-r"> · R</span></button>
+      </div>
       <span class="grow" />
-      <Popover v-if="state.accounts.length > 1 && dataTab" align="right">
+      <Popover v-if="dataTab && sourceCount > 1" class="src" align="right">
         <template #button="{ toggle }">
-          <button class="btn src-btn" :class="{ test: onlyTests }" data-test="sources" :title="t('С чем работаем: счета и журналы тестов')" @click="toggle">
-            <Icon :name="onlyTests ? 'flask' : 'layers'" :size="16" /><span>{{ sourceLabel }}</span><Icon name="chevron" :size="14" />
+          <button class="btn src-btn" data-test="sources" :title="t('С чем работаем: счета или журналы тестов')" @click="toggle">
+            <Icon :name="prefs.tests ? 'flask' : 'layers'" :size="16" /><span>{{ sourceLabel }}</span><Icon name="chevron" :size="14" />
           </button>
         </template>
         <div class="src-pop">
           <div class="cap">{{ t('С чем работаем') }}</div>
           <AccountChips />
-          <p class="muted">{{ t('Выбор действует на сводку, сделки, журнал и риск. Тесты в общий итог сами не подмешиваются — отметьте их здесь.') }}</p>
+          <p class="muted">{{ t('Выбор действует на сводку, сделки, журнал и риск. Счета и журналы тестов не смешиваются: их разделяет переключатель «Биржа · Тесты».') }}</p>
         </div>
       </Popover>
       <button v-if="canRefresh" class="btn" :disabled="busy" :title="t('Обновить с бирж')" :aria-label="t('Обновить с бирж')" @click="refreshAll()">
         <Icon name="refresh" :size="18" :class="{ spin: busy }" />
       </button>
-      <button class="btn only-phone" :class="{ on: ui.tab === 'tests' }" :title="t('Тесты')" :aria-label="t('Тесты')" @click="ui.tab = 'tests'"><Icon name="flask" :size="18" /></button>
-      <button class="btn only-phone" :class="{ on: ui.tab === 'accounts' }" :title="t('Счета')" :aria-label="t('Счета')" @click="ui.tab = 'accounts'">
-        <Icon name="lock" :size="18" /><i v-if="failed" class="dot-warn" />
-      </button>
-      <button class="btn" :title="t('Синхронизация устройств')" :aria-label="t('Синхронизация устройств')" @click="ui.syncOpen = true">
+      <!-- компьютер: всё кнопками; телефон: то же одним меню «Ещё» — в шапке места только на переключатели -->
+      <button class="btn no-phone" :title="t('Синхронизация устройств')" :aria-label="t('Синхронизация устройств')" @click="ui.syncOpen = true">
         <Icon :name="cloud.code && cloud.online ? 'cloud' : 'cloudOff'" :size="18" :class="{ faint: !cloud.code }" />
       </button>
-      <button class="btn" :class="{ on: tips.current }" :title="t('Подсказка дня: приёмы работы с журналом')" :aria-label="t('Подсказка дня: приёмы работы с журналом')" @click="toggleTips"><Icon name="bulb" :size="18" /></button>
-      <button class="btn" :title="t('Тёмная или светлая тема')" :aria-label="t('Тёмная или светлая тема')" @click="toggleTheme"><Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="18" /></button>
-      <button class="btn lang" :aria-label="t('Язык')" @click="i18n.lang = i18n.lang === 'ru' ? 'en' : 'ru'">{{ i18n.lang === 'ru' ? 'EN' : 'RU' }}</button>
-      <a class="btn to-tvx" :href="tvxHome()"><Icon name="chart" :size="18" /><span>{{ t('Графики') }}</span></a>
+      <button class="btn no-phone" :class="{ on: tips.current }" :title="t('Подсказка дня: приёмы работы с журналом')" :aria-label="t('Подсказка дня: приёмы работы с журналом')" @click="toggleTips"><Icon name="bulb" :size="18" /></button>
+      <button class="btn no-phone" :title="t('Тёмная или светлая тема')" :aria-label="t('Тёмная или светлая тема')" @click="toggleTheme"><Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="18" /></button>
+      <button class="btn lang no-phone" :aria-label="t('Язык')" @click="toggleLang">{{ i18n.lang === 'ru' ? 'EN' : 'RU' }}</button>
+      <Popover class="only-phone" align="right">
+        <template #button="{ open, toggle }">
+          <button class="btn more" :class="{ on: open || ui.tab === 'accounts' }" :title="t('Ещё: счета и настройки')" :aria-label="t('Ещё: счета и настройки')" @click="toggle">
+            <Icon name="more" :size="18" /><i v-if="failed" class="dot-warn" />
+          </button>
+        </template>
+        <template #default="{ close }">
+          <button class="menu-item" :class="{ on: ui.tab === 'accounts' }" @click="(ui.tab = 'accounts'), close()">
+            <Icon name="lock" :size="16" />{{ t('Счета') }}<i v-if="failed" class="dot-warn in-menu" />
+          </button>
+          <button class="menu-item" @click="(ui.syncOpen = true), close()"><Icon :name="cloud.code && cloud.online ? 'cloud' : 'cloudOff'" :size="16" />{{ t('Синхронизация устройств') }}</button>
+          <button class="menu-item" @click="toggleTips(), close()"><Icon name="bulb" :size="16" />{{ t('Подсказка дня') }}</button>
+          <button class="menu-item" @click="toggleTheme(), close()"><Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="16" />{{ theme === 'dark' ? t('Светлая тема') : t('Тёмная тема') }}</button>
+          <button class="menu-item" @click="toggleLang(), close()"><Icon name="text" :size="16" />{{ i18n.lang === 'ru' ? 'English' : 'Русский' }}</button>
+        </template>
+      </Popover>
     </header>
 
-    <div v-if="prefs.demo && dataTab" class="demo-bar">
+    <div v-if="prefs.tests && dataTab" class="demo-bar">
+      <Icon name="flask" :size="16" />
+      <span>{{ t('Журналы тестов: сделки — их записи, результат в рисках (R).') }}</span>
+      <button class="linkish" @click="ui.tab = 'tests'">{{ t('Журналы и записи') }}</button>
+      <button class="linkish" @click="prefs.tests = false">{{ t('К сделкам с биржи') }}</button>
+    </div>
+    <div v-else-if="prefs.demo && dataTab" class="demo-bar">
       <Icon name="info" :size="16" />
       <span>{{ t('Это демо-данные, а не ваши сделки.') }}</span>
       <button class="linkish" @click="ui.tab = 'accounts'">{{ t('Подключить свою биржу') }}</button>
@@ -196,8 +227,8 @@ const loaded = computed(() => state.ready && boards.loaded)
           <Trades v-else-if="ui.tab === 'trades'" />
           <Journal v-else-if="ui.tab === 'journal'" />
           <Risk v-else-if="ui.tab === 'risk'" />
-          <Tests v-else-if="ui.tab === 'tests'" />
           <Notes v-else-if="ui.tab === 'notes'" />
+          <Tests v-else-if="ui.tab === 'tests'" />
           <Accounts v-else />
         </template>
       </div>
@@ -213,6 +244,7 @@ const loaded = computed(() => state.ready && boards.loaded)
       <TipCard v-if="tips.current" />
     </Transition>
     <TradeDrawer />
+    <ChartModal />
     <SyncDialog v-if="ui.syncOpen" />
   </div>
 </template>
@@ -234,22 +266,6 @@ const loaded = computed(() => state.ready && boards.loaded)
   box-sizing: content-box;
   border-bottom: 1px solid var(--border);
   background: var(--panel);
-}
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-right: 14px;
-  color: var(--text);
-  text-decoration: none;
-  font-weight: 650;
-  font-size: 15px;
-}
-.brand img {
-  border-radius: 6px;
-}
-.brand .muted {
-  font-weight: 500;
 }
 .tabs {
   display: flex;
@@ -287,47 +303,25 @@ const loaded = computed(() => state.ready && boards.loaded)
   display: none;
   position: relative;
 }
-.src-btn {
-  gap: 6px;
-  padding: 0 9px;
-  border: 1px solid var(--border);
-  max-width: 220px;
+.more {
+  position: relative;
 }
-.src-btn span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12.5px;
-}
-.src-btn.test {
-  border-color: color-mix(in srgb, var(--warn) 60%, transparent);
-  color: var(--warn);
-}
-.src-pop {
-  width: min(360px, 86vw);
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.src-pop .acct-chips {
-  flex-wrap: wrap;
-}
-.src-pop p {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.45;
+.dot-warn.in-menu {
+  position: static;
+  margin-left: auto;
 }
 .lang {
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
 }
-.to-tvx {
-  margin-left: 4px;
-  padding: 0 11px;
-  border: 1px solid var(--border);
-  text-decoration: none;
+.products {
+  margin-right: 10px;
+}
+/* черта между частями tvx и разделами журнала: иначе они читаются одним рядом вкладок */
+.tabs {
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
 }
 .faint {
   opacity: 0.5;
@@ -357,6 +351,31 @@ const loaded = computed(() => state.ready && boards.loaded)
   max-width: 1320px;
   margin: 0 auto;
   padding: 12px;
+}
+.mode {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  margin-left: 6px;
+  border-radius: 9px;
+  background: var(--panel-2);
+  flex: none;
+}
+.mode button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.mode button.on {
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--border);
 }
 .loading {
   display: grid;
@@ -401,21 +420,28 @@ const loaded = computed(() => state.ready && boards.loaded)
 .bottom {
   display: none;
 }
+/* тесно: подпись остаётся только у открытого раздела, остальные — значками с подсказкой */
+@media (max-width: 1299px) {
+  .tab:not(.on) span {
+    display: none;
+  }
+  .tab {
+    padding: 0 9px;
+  }
+}
 @media (max-width: 899px) {
   .tabs,
-  .to-tvx span {
+  .no-phone {
     display: none;
+  }
+  .mode {
+    margin-left: 2px;
+  }
+  .products {
+    margin-right: 0;
   }
   .only-phone {
     display: inline-flex;
-  }
-  .to-tvx {
-    border: 0;
-    padding: 0 8px;
-    margin: 0;
-  }
-  .brand {
-    margin-right: 4px;
   }
   .wrap {
     padding: 8px;
@@ -423,7 +449,7 @@ const loaded = computed(() => state.ready && boards.loaded)
   .bottom {
     flex: none;
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(6, 1fr);
     border-top: 1px solid var(--border);
     background: var(--panel);
     padding-bottom: env(safe-area-inset-bottom);
@@ -447,6 +473,41 @@ const loaded = computed(() => state.ready && boards.loaded)
   .welcome {
     margin-top: 2vh;
     padding: 24px 18px;
+  }
+}
+/* узкий телефон: «· R» уступает место переключателям */
+@media (max-width: 399px) {
+  .mode-r {
+    display: none;
+  }
+}
+@media (max-width: 339px) {
+  .mode .icon {
+    display: none;
+  }
+}
+.src-btn {
+  gap: 6px;
+  font-size: 12.5px;
+}
+.src-pop {
+  width: min(360px, 86vw);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.src-pop .acct-chips {
+  flex-wrap: wrap;
+}
+.src-pop p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+@media (max-width: 899px) {
+  .src {
+    display: none;
   }
 }
 </style>

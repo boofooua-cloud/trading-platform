@@ -39,6 +39,7 @@ const (
 	tombKeep      = 7 * 24 * time.Hour // сколько помнить удалённые (для других устройств того же чата)
 	clientFresh   = 15 * time.Minute   // сработавшее в терминале шлём в Telegram, только если это было недавно
 	dedupeKeep    = time.Hour          // одно и то же оповещение в один чат дважды не шлём
+	repeatGap     = time.Minute        // повторяющееся оповещение — не чаще раза в минуту, как в TradingView
 	linkTTL       = 30 * time.Minute   // ссылка подключения действует полчаса
 	maxPending    = 5000
 	devicesInChat = 10
@@ -564,7 +565,7 @@ func (e *Engine) List(chat int64, tgLang string) string {
 	seen := map[string]*Alert{}
 	for _, u := range e.byChat[chat] {
 		for _, a := range u.Alerts {
-			seen[versionKey(chat, a.ID, a.Price, a.Dir, a.Armed)] = a
+			seen[versionKey(chat, a.ID, a.Price, a.vdir(), a.Armed)] = a
 		}
 	}
 	if len(seen) == 0 {
@@ -589,11 +590,11 @@ func (e *Engine) List(chat int64, tgLang string) string {
 			lines = append(lines, tr(l, "more", len(list)-50))
 			break
 		}
-		sign := "≥"
-		if a.Dir == "down" {
-			sign = "≤"
+		line := fmt.Sprintf("%s %s %s", title(l, a.SymKey), condSign(a), fmtPrice(a.Price))
+		if a.Repeat {
+			line += " 🔁"
 		}
-		lines = append(lines, fmt.Sprintf("%s %s %s", title(l, a.SymKey), sign, fmtPrice(a.Price)))
+		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -612,12 +613,23 @@ type InAlert struct {
 	// Triggered — терминал уже сам заметил срабатывание (мс); Last — цена в тот момент
 	Triggered int64   `json:"triggered,omitempty"`
 	Last      float64 `json:"last,omitempty"`
+	// настройки, как в TradingView: условие, «каждый раз», ожидание возврата цены, срок, подпись
+	Cond    string `json:"cond,omitempty"`
+	Repeat  bool   `json:"repeat,omitempty"`
+	Wait    bool   `json:"wait,omitempty"`
+	Expires int64  `json:"expires,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Msg     string `json:"msg,omitempty"`
 }
 
 type FiredOut struct {
 	ID   string  `json:"id"`
 	At   int64   `json:"at"`
 	Last float64 `json:"last"`
+	// у повторяющегося — в каком состоянии оно осталось: терминал продолжит с него
+	Repeat bool   `json:"repeat,omitempty"`
+	Dir    string `json:"dir,omitempty"`
+	Wait   bool   `json:"wait,omitempty"`
 }
 
 type Rejected struct {
@@ -631,8 +643,16 @@ type SyncResult struct {
 	Watching int        `json:"watching"`
 }
 
-func versionKey(chat int64, id string, price float64, dir string, armed int64) string {
-	return fmt.Sprintf("%d|%s|%v|%s|%d", chat, id, price, dir, armed)
+func versionKey(chat int64, id string, price float64, vd string, armed int64) string {
+	return fmt.Sprintf("%d|%s|%v|%s|%d", chat, id, price, vd, armed)
+}
+
+func clip(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }
 
 func checkAlert(in *InAlert) string {
@@ -649,6 +669,27 @@ func checkAlert(in *InAlert) string {
 	case !(in.Price > 0) || math.IsInf(in.Price, 0):
 		return "bad_alert"
 	}
+	switch in.Cond {
+	case "cross":
+		in.Cond = ""
+	case "", "up", "down", "above", "below":
+	default:
+		return "bad_alert"
+	}
+	// у условия с одной стороной сторона задана им самим
+	switch in.Cond {
+	case "up", "above":
+		in.Dir = "up"
+	case "down", "below":
+		in.Dir = "down"
+	}
+	if in.Cond == "above" || in.Cond == "below" {
+		in.Wait = false
+	}
+	if in.Expires < 0 {
+		in.Expires = 0
+	}
+	in.Name, in.Msg = clip(in.Name, 60), clip(in.Msg, 300)
 	return ""
 }
 
@@ -681,33 +722,47 @@ func (e *Engine) Sync(key string, list []InAlert) (*SyncResult, string) {
 		}
 		seen[in.ID] = true
 		k := SymKey{Venue{in.Exchange, in.Market}, in.Symbol}
-		if f, ok := u.Fired[in.ID]; ok && f.sameVersion(in.Price, in.Dir, in.Armed) {
+		vd := vdir(in.Dir, in.Cond, in.Repeat)
+		if in.Expires > 0 && in.Expires <= now {
+			// срок вышел, пока набор шёл сюда
+			e.dropAlert(u, in.ID)
+			continue
+		}
+		if f, ok := u.Fired[in.ID]; ok && !in.Repeat && f.sameVersion(in.Price, vd, in.Armed) {
 			if f.By == "server" {
-				res.Fired = append(res.Fired, FiredOut{in.ID, f.At, f.Last})
+				res.Fired = append(res.Fired, FiredOut{ID: in.ID, At: f.At, Last: f.Last})
 			}
 			e.dropAlert(u, in.ID)
 			continue
 		}
-		if exp, ok := e.tombs[versionKey(u.Chat, in.ID, in.Price, in.Dir, in.Armed)]; ok && exp > now {
+		if exp, ok := e.tombs[versionKey(u.Chat, in.ID, in.Price, vd, in.Armed)]; ok && exp > now {
 			// это оповещение уже удалили на другом устройстве того же чата, а сюда пришла устаревшая копия
 			e.dropAlert(u, in.ID)
 			continue
 		}
-		if in.Triggered > 0 {
+		if in.Triggered > 0 && !in.Repeat {
 			e.dropAlert(u, in.ID)
-			a := &Alert{ID: in.ID, SymKey: k, Price: in.Price, Dir: in.Dir, Armed: in.Armed}
-			u.Fired[in.ID] = Fired{ID: in.ID, Price: in.Price, Dir: in.Dir, Armed: in.Armed, At: in.Triggered, Last: in.Last, By: "client"}
+			a := &Alert{ID: in.ID, SymKey: k, Price: in.Price, Dir: in.Dir, Armed: in.Armed, Cond: in.Cond, Name: in.Name, Msg: in.Msg}
+			u.Fired[in.ID] = Fired{ID: in.ID, Price: in.Price, Dir: in.Dir, Armed: in.Armed, At: in.Triggered, Last: in.Last, By: "client", Cond: in.Cond}
 			e.dirty[u.Key] = true
 			if in.Triggered >= now-clientFresh.Milliseconds() {
 				last := in.Last
 				if !(last > 0) {
 					last = in.Price
 				}
-				e.send(u, a, alertText(u.Lang, a, last, 0))
+				e.send(u, a, alertText(u.Lang, a, in.Dir, last, 0), 0)
 			}
 			continue
 		}
-		if old := u.Alerts[in.ID]; old != nil && old.SymKey == k && old.sameVersion(in.Price, in.Dir, in.Armed) {
+		if old := u.Alerts[in.ID]; old != nil && old.SymKey == k && old.sameVersion(in.Price, vd, in.Armed) {
+			// срок и подпись можно поменять, не включая оповещение заново
+			if old.Expires != in.Expires || old.Name != in.Name || old.Msg != in.Msg {
+				old.Expires, old.Name, old.Msg = in.Expires, in.Name, in.Msg
+				e.dirty[u.Key] = true
+			}
+			if old.Repeat {
+				e.syncRepeat(u, old, in, res)
+			}
 			watching++
 			continue
 		}
@@ -723,10 +778,14 @@ func (e *Engine) Sync(key string, list []InAlert) (*SyncResult, string) {
 			// передвинули или включили снова: старая версия больше не нужна и на других устройствах
 			e.retire(u, old)
 		}
-		a := &Alert{ID: in.ID, SymKey: k, Price: in.Price, Dir: in.Dir, Armed: in.Armed, Since: now}
+		a := &Alert{ID: in.ID, SymKey: k, Price: in.Price, Dir: in.Dir, Armed: in.Armed, Since: now,
+			Cond: in.Cond, Repeat: in.Repeat, Wait: in.Wait, Expires: in.Expires, Name: in.Name, Msg: in.Msg}
 		u.Alerts[a.ID] = a
 		e.watch(u, a)
 		e.dirty[u.Key] = true
+		if a.Repeat {
+			e.syncRepeat(u, a, in, res)
+		}
 		watching++
 	}
 	// чего в наборе больше нет — удалено на этом устройстве; копию на других устройствах чата тоже убираем
@@ -742,13 +801,44 @@ func (e *Engine) Sync(key string, list []InAlert) (*SyncResult, string) {
 	return res, ""
 }
 
+// syncRepeat сверяет повторяющееся оповещение с терминалом. Терминал сработал сам, а сервер это
+// пересечение ещё не видел (их состояния расходятся) — сообщение уходит отсюда, и сервер продолжает
+// с состояния терминала. Сервер сработал, пока терминал был закрыт, — терминал узнаёт об этом из ответа.
+func (e *Engine) syncRepeat(u *User, a *Alert, in *InAlert, res *SyncResult) {
+	now := e.ms()
+	if f, ok := u.Fired[a.ID]; ok && f.By == "server" && f.sameVersion(a.Price, a.vdir(), a.Armed) && f.At > in.Triggered {
+		res.Fired = append(res.Fired, FiredOut{ID: a.ID, At: f.At, Last: f.Last, Repeat: true, Dir: a.Dir, Wait: a.Wait})
+		return
+	}
+	if in.Triggered <= a.LastFire || in.Triggered < now-clientFresh.Milliseconds() {
+		return
+	}
+	level := a.Cond == "above" || a.Cond == "below"
+	if !level && a.Dir == in.Dir && a.Wait == in.Wait {
+		return // это пересечение сервер уже увидел сам
+	}
+	was := a.Dir
+	a.Dir, a.Wait, a.Since = in.Dir, in.Wait, now
+	e.dirty[u.Key] = true
+	if in.Triggered-a.LastFire < repeatGap.Milliseconds() {
+		return
+	}
+	a.LastFire = in.Triggered
+	last := in.Last
+	if !(last > 0) {
+		last = a.Price
+	}
+	u.Fired[a.ID] = Fired{ID: a.ID, Price: a.Price, Dir: a.Dir, Armed: a.Armed, At: in.Triggered, Last: last, By: "client", Cond: a.Cond, Repeat: true}
+	e.send(u, a, alertText(u.Lang, a, was, last, 0), in.Triggered)
+}
+
 // retire — эту версию оповещения удалили или заменили на устройстве u. Копии той же версии
 // на других устройствах чата тоже убираем и запоминаем, чтобы устаревшая синхронизация их не вернула.
 func (e *Engine) retire(u *User, a *Alert) {
 	e.dropAlert(u, a.ID)
-	e.tombs[versionKey(u.Chat, a.ID, a.Price, a.Dir, a.Armed)] = e.ms() + tombKeep.Milliseconds()
+	e.tombs[versionKey(u.Chat, a.ID, a.Price, a.vdir(), a.Armed)] = e.ms() + tombKeep.Milliseconds()
 	for _, other := range e.byChat[u.Chat] {
-		if b := other.Alerts[a.ID]; other != u && b != nil && b.sameVersion(a.Price, a.Dir, a.Armed) {
+		if b := other.Alerts[a.ID]; other != u && b != nil && b.sameVersion(a.Price, a.vdir(), a.Armed) {
 			e.dropAlert(other, a.ID)
 		}
 	}
@@ -810,11 +900,33 @@ func hits(a *Alert, t Tick) bool {
 	return lo <= a.Price
 }
 
+// beyond — цена по ту сторону уровня, откуда начинается пересечение в сторону dir.
+func beyond(dir string, price, last float64) bool {
+	if dir == "up" {
+		return last < price
+	}
+	return last > price
+}
+
 func (e *Engine) OnTick(t Tick) {
 	if !(t.Close > 0) {
 		return
 	}
+	now := e.ms()
 	for a, u := range e.index[t.Key] {
+		if a.Expires > 0 && now >= a.Expires {
+			e.dropAlert(u, a.ID)
+			continue
+		}
+		level := a.Cond == "above" || a.Cond == "below"
+		if a.Wait && !level {
+			// пересечение в одну сторону: сначала цена должна вернуться за уровень
+			if t.Start+minute > a.Since && beyond(a.Dir, a.Price, t.Close) {
+				a.Wait, a.Since = false, now
+				e.dirty[u.Key] = true
+			}
+			continue
+		}
 		if hits(a, t) {
 			e.fire(u, a, t)
 		}
@@ -822,7 +934,7 @@ func (e *Engine) OnTick(t Tick) {
 }
 
 func (e *Engine) fire(u *User, a *Alert, t Tick) {
-	e.dropAlert(u, a.ID)
+	now := e.ms()
 	last := t.Close
 	var histAt int64
 	if t.Hist {
@@ -830,14 +942,43 @@ func (e *Engine) fire(u *User, a *Alert, t Tick) {
 		// в исторической свече «сейчас» — это не текущая цена, показываем уровень
 		last = a.Price
 	}
-	u.Fired[a.ID] = Fired{ID: a.ID, Price: a.Price, Dir: a.Dir, Armed: a.Armed, At: e.ms(), Last: last, By: "server"}
+	was := a.Dir
+	if !a.Repeat {
+		e.dropAlert(u, a.ID)
+	} else {
+		// остаётся ждать следующего раза. Свеча срабатывания дальше учитывается только последней ценой:
+		// её high и low уже «потрачены» на это пересечение
+		quiet := now-a.LastFire < repeatGap.Milliseconds()
+		if a.Cond == "" {
+			if a.Dir == "up" {
+				a.Dir = "down"
+			} else {
+				a.Dir = "up"
+			}
+		}
+		if a.Cond != "above" && a.Cond != "below" {
+			a.Wait = !beyond(a.Dir, a.Price, t.Close)
+		}
+		a.Since = now
+		e.dirty[u.Key] = true
+		if quiet {
+			return // пересечение в «тихую» минуту состояние меняет, но не сообщает
+		}
+		a.LastFire = now
+	}
+	u.Fired[a.ID] = Fired{ID: a.ID, Price: a.Price, Dir: a.Dir, Armed: a.Armed, At: now, Last: last, By: "server", Cond: a.Cond, Repeat: a.Repeat}
 	e.dirty[u.Key] = true
-	e.send(u, a, alertText(u.Lang, a, last, histAt))
+	var seq int64
+	if a.Repeat {
+		seq = now
+	}
+	e.send(u, a, alertText(u.Lang, a, was, last, histAt), seq)
 }
 
 // send — оповещение в Telegram и пушем. В один чат одно и то же оповещение приходит один раз,
 // даже если оно есть на нескольких устройствах (синхронизация); пуш — на каждое устройство.
-func (e *Engine) send(u *User, a *Alert, text string) {
+// seq — время срабатывания повторяющегося оповещения: у него «одно и то же» — в пределах минуты.
+func (e *Engine) send(u *User, a *Alert, text string, seq int64) {
 	now := e.ms()
 	once := func(k string) bool {
 		if at, ok := e.sent[k]; ok && at+dedupeKeep.Milliseconds() > now {
@@ -846,10 +987,14 @@ func (e *Engine) send(u *User, a *Alert, text string) {
 		e.sent[k] = now
 		return true
 	}
-	if u.Chat != 0 && once(versionKey(u.Chat, a.ID, a.Price, a.Dir, a.Armed)) {
+	ver := a.vdir()
+	if seq > 0 {
+		ver += fmt.Sprintf("#%d", seq/repeatGap.Milliseconds())
+	}
+	if u.Chat != 0 && once(versionKey(u.Chat, a.ID, a.Price, ver, a.Armed)) {
 		e.notify.Send(u.Chat, text)
 	}
-	if u.Push != nil && e.Pusher != nil && once("p|"+u.Key+"|"+versionKey(0, a.ID, a.Price, a.Dir, a.Armed)) {
+	if u.Push != nil && e.Pusher != nil && once("p|"+u.Key+"|"+versionKey(0, a.ID, a.Price, ver, a.Armed)) {
 		e.Pusher.Push(u.Key, *u.Push, pushPayload{Title: tr(u.Lang, "push_title"), Body: text, Tag: a.ID})
 	}
 }

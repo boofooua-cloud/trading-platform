@@ -4,6 +4,14 @@
  */
 export type ExchangeId = 'binance' | 'bybit'
 
+/**
+ * «Счета» журналов тестов (src/lib/tests.ts): по одному на журнал, их сделки — записи журнала, а не
+ * исполнения с биржи. Результат у них в рисках (R): объём подобран так, что расстояние «вход — стоп»
+ * стоит ровно единицу. Среди счетов пользователя (state.accounts) их нет.
+ */
+export const TEST_PREFIX = 'tj_'
+export const isTestAcct = (acct: string) => acct.startsWith(TEST_PREFIX)
+
 /** Счёт: одна пара ключей на одной бирже. Самих ключей здесь нет — они не покидают расширение */
 export interface Account {
   id: string
@@ -119,4 +127,7 @@ export interface Note {
   cat?: string
   /** вывод: что получилось и чему научила */
   out?: string
+  /** план сделки: цены стопа и тейка (биржа их не сообщает) — с ними сделка на графике видна целиком */
+  sl?: number
+  tp?: number
 }

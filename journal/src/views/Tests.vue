@@ -1,19 +1,21 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import Icon from '../../../src/components/Icon.vue'
-import { formatSetup } from '../../../src/lib/setup'
 import { bestTarget, BOOK_COLORS, fmtR, isFilled, levelsOf, parseDayKey, statsOf, whatIf, type TestBook, type TestEntry, type TestStatus } from '../../../src/lib/tests'
-import { bookOf, copyEntry, createBook, deleteBook, ensureBook, evalState, evaluateTests, patchEntry, removeEntry, siblingsOf, tests } from '../../../src/stores/tests'
+import { bookOf, copyEntry, createBook, deleteBook, ensureBook, evalState, evaluateTests, dropEntry, patchEntry, siblingsOf, tests } from '../../../src/stores/tests'
 import JModal from '../components/JModal.vue'
+import SceneCards from '../components/SceneCards.vue'
 import { fmtPct, fmtPrice } from '../lib/format'
 import { locale, plural, t } from '../lib/i18n'
 import { prefs } from '../store/journal'
 import { addFromText, previewText, testAcct } from '../store/testbooks'
-import { tvxHome, ui } from '../store/view'
+import { removeTest, tests as scenes } from '../store/tests'
+import { openEntryChart, tvxHome, ui } from '../store/view'
 
 /**
  * Журналы тестов: сделки «на бумаге». Здесь их заводят и вставляют списком, смотрят итог каждой
- * записи и — главное — как далеко цена прошла в сторону сделки, пока не выбила стоп.
+ * записи и — главное — как далеко цена прошла в сторону сделки, пока не выбила стоп. Сохранённые
+ * в терминале графики (кнопка с колбой) лежат тут же: их позиции — записи выбранного журнала.
  */
 const bookId = ref(tests.def)
 const book = computed<TestBook | undefined>(() => bookOf(bookId.value) ?? tests.books[0])
@@ -107,12 +109,6 @@ const days = computed(() => {
 })
 const lv = (e: TestEntry) => levelsOf(e, book.value!)
 
-/** Ссылка на график: монета, день и сама запись — терминал откроет день в панели «Журнал» */
-function chartLink(e: TestEntry): string {
-  const { y, m, d } = parseDayKey(e.day)
-  const q = formatSetup({ date: { y, m, d }, exchange: e.ex, market: e.mk, symbol: e.sym, side: e.side > 0 ? 'long' : 'short' })
-  return tvxHome() + '?q=' + encodeURIComponent(q) + '&j=' + encodeURIComponent(`${testAcct(e.book)}:${e.sym}:${e.side > 0 ? 'L' : 'S'}:${e.id}`)
-}
 /** Карточка сделки журнала (заметки, причины входа) — если запись вошла */
 function openTrade(e: TestEntry) {
   if (isFilled(e.res)) ui.open = `${testAcct(e.book)}:${e.sym}:${e.side > 0 ? 'L' : 'S'}:${e.id}`
@@ -128,7 +124,7 @@ function openEdit(e: TestEntry) {
 const parseNum = (s: string) => parseFloat(s.replace(',', '.'))
 const editError = computed(() => {
   const e = editing.value
-  if (!e) return ''
+  if (!e || e.sc) return ''
   const entry = parseNum(edit.entry)
   if (!(entry > 0)) return t('Укажите цену входа')
   const stop = parseNum(edit.stop)
@@ -140,7 +136,9 @@ const editError = computed(() => {
 function saveEdit() {
   const e = editing.value
   if (!e || editError.value) return
-  patchEntry(e.id, { entry: parseNum(edit.entry), stop: parseNum(edit.stop) || undefined, target: parseNum(edit.target) || undefined, note: edit.note.trim() || undefined })
+  // уровни записи с сохранённых графиков задаёт позиция на графике — здесь у неё только заметка
+  if (e.sc) patchEntry(e.id, { note: edit.note.trim() || undefined })
+  else patchEntry(e.id, { entry: parseNum(edit.entry), stop: parseNum(edit.stop) || undefined, target: parseNum(edit.target) || undefined, note: edit.note.trim() || undefined })
   if (edit.books.length) copyEntry(e.id, edit.books, edit.keep)
   edit.id = ''
   evaluateTests()
@@ -151,7 +149,7 @@ function toggleCopy(id: string) {
   else edit.books.push(id)
 }
 function removeEditing() {
-  removeEntry(edit.id)
+  void dropEntry(edit.id)
   edit.id = ''
 }
 const siblings = computed(() => (editing.value ? siblingsOf(editing.value) : []))
@@ -160,7 +158,7 @@ const siblings = computed(() => (editing.value ? siblingsOf(editing.value) : [])
 
 const settings = ref(false)
 const confirmDelete = ref(false)
-function setNum(key: 'stopPct' | 'rr' | 'riskUsd' | 'horizon', ev: Event, min: number, max: number) {
+function setNum(key: 'stopPct' | 'rr' | 'horizon', ev: Event, min: number, max: number) {
   const v = parseNum((ev.target as HTMLInputElement).value)
   if (book.value && isFinite(v)) book.value[key] = Math.min(max, Math.max(min, v))
   evaluateTests()
@@ -168,16 +166,25 @@ function setNum(key: 'stopPct' | 'rr' | 'riskUsd' | 'horizon', ev: Event, min: n
 function dropBook() {
   if (!book.value) return
   const id = book.value.id
+  // сохранённые графики журнала уходят вместе с ним
+  for (const e of bookScenes.value) removeTest(e.id)
   deleteBook(id)
-  prefs.accounts = prefs.accounts.filter((x) => x !== testAcct(id))
+  prefs.testBooks = prefs.testBooks.filter((x) => x !== id)
   bookId.value = tests.def
   confirmDelete.value = false
   settings.value = false
 }
-/** Показать этот журнал в сводке, сделках и календаре — вместо настоящих счетов */
+/** сохранённые графики выбранного журнала; без журнала (или с удалённым) — в журнале по умолчанию */
+const bookScenes = computed(() => {
+  const def = bookOf(tests.def)?.id ?? tests.books[0]?.id
+  return Object.values(scenes).filter((e) => (e.book && bookOf(e.book) ? e.book : def) === book.value?.id)
+})
+/** Разобрать этот журнал досками, списком сделок и календарём — режим «Тесты · R» */
 function workWith() {
   if (!book.value) return
-  prefs.accounts = [testAcct(book.value.id)]
+  prefs.tests = true
+  prefs.testBooks = [book.value.id]
+  settings.value = false
   ui.tab = 'board'
 }
 </script>
@@ -193,12 +200,14 @@ function workWith() {
       </div>
       <button class="btn bordered" @click="newBook"><Icon name="plus" :size="16" /> {{ t('Журнал') }}</button>
       <span class="grow" />
+      <a class="btn bordered" :href="tvxHome()" target="_blank" rel="noopener" :title="t('Сохранить график в журнал тестов — в терминале: кнопка с колбой')"><Icon name="chart" :size="16" /> <span class="hide-s">{{ t('Новый тест — в терминале') }}</span></a>
+      <button v-if="book && entries.length" class="btn bordered" data-test="analyze" :title="t('Доски, список сделок и календарь по этому журналу: результат в R')" @click="workWith"><Icon name="board" :size="16" /> <span class="hide-s">{{ t('Разобрать как журнал') }}</span></button>
       <span v-if="evalState.busy" class="muted ts-busy"><span class="spinner sm" /> {{ t('считаю по свечам: {n}', { n: evalState.busy }) }}</span>
-      <button v-if="book" class="btn bordered" :title="t('Правила журнала: стоп и цель по умолчанию, размер риска')" @click="settings = true"><Icon name="sliders" :size="16" /> {{ t('Правила') }}</button>
+      <button v-if="book" class="btn bordered" :title="t('Правила журнала: стоп и цель по умолчанию, срок наблюдения')" @click="settings = true"><Icon name="sliders" :size="16" /> {{ t('Правила') }}</button>
       <button class="btn primary" @click="openPaste()"><Icon name="paste" :size="16" /> {{ t('Вставить список') }}</button>
     </div>
 
-    <section v-if="!tests.books.length || !entries.length" class="card ts-empty">
+    <section v-if="!tests.books.length || (!entries.length && !bookScenes.length)" class="card ts-empty">
       <Icon name="flask" :size="34" />
       <h2>{{ t('Журнал тестов — сделки «на бумаге»') }}</h2>
       <p class="muted">
@@ -208,7 +217,7 @@ function workWith() {
 29.11.2026  #SUIUSDT Short 0,6492
 28.11.2026  #AAVEUSDT Long 97,53</pre>
       <button class="btn primary big" @click="openPaste()"><Icon name="paste" :size="18" /> {{ t('Вставить список') }}</button>
-      <p class="muted ts-hint">{{ t('Можно просто нажать Ctrl+V на этой странице. Записи с графика добавляются в терминале: кнопка «В журнал тестов» у позиции.') }}</p>
+      <p class="muted ts-hint">{{ t('Можно просто нажать Ctrl+V на этой странице. В терминале кнопка с колбой сохраняет в журнал весь график с позициями.') }}</p>
     </section>
 
     <template v-else-if="book">
@@ -327,10 +336,11 @@ function workWith() {
               <b v-if="isFilled(e.res)" class="ts-r" :class="tone(e.res.r)">{{ fmtR(e.res.r) }}</b>
             </template>
           </button>
-          <a class="btn sm" :href="chartLink(e)" target="_blank" rel="noopener" :title="t('Открыть на графике tvx')" :aria-label="t('Открыть на графике tvx')"><Icon name="chart" :size="16" /></a>
+          <button class="btn sm" data-test="entry-chart" :title="e.sc ? t('Открыть сохранённый график') : t('Открыть на графике')" :aria-label="e.sc ? t('Открыть сохранённый график') : t('Открыть на графике')" @click="openEntryChart(e)"><Icon :name="e.sc ? 'flask' : 'chart'" :size="16" /></button>
           <button class="btn sm" :title="t('Изменить запись, скопировать в другой журнал')" :aria-label="t('Изменить запись, скопировать в другой журнал')" @click="openEdit(e)"><Icon name="pencil" :size="16" /></button>
         </div>
       </section>
+      <SceneCards :book="book.id" />
       <p class="muted ts-foot">{{ t('* стоп и цель по правилу журнала: стоп {p}% от входа, цель {k}R. У записи могут быть свои — их задают карандашом или позицией на графике.', { p: book.stopPct, k: book.rr }) }}</p>
     </template>
 
@@ -353,7 +363,8 @@ function workWith() {
     </JModal>
 
     <JModal v-if="editing" :title="`${editing.sym} · ${editing.side > 0 ? 'Long' : 'Short'}`" :width="440" @close="edit.id = ''">
-      <div class="ts-form">
+      <p v-if="editing.sc" class="muted ts-note">{{ t('Запись с сохранённого графика: вход, стоп и цель задаёт позиция на нём — откройте график и сохраните его заново, чтобы их поменять.') }}</p>
+      <div v-else class="ts-form">
         <label>{{ t('Вход') }}<input v-model="edit.entry" class="field" inputmode="decimal" /></label>
         <label>{{ t('Стоп') }}<input v-model="edit.stop" class="field" inputmode="decimal" :placeholder="t('по правилу: {v}', { v: book ? fmtPrice(levelsOf({ ...editing, stop: undefined }, book).stop) : '' })" /></label>
         <label>{{ t('Цель') }}<input v-model="edit.target" class="field" inputmode="decimal" :placeholder="t('по правилу: {v}', { v: book ? book.rr + 'R' : '' })" /></label>
@@ -394,10 +405,10 @@ function workWith() {
       <div class="ts-form">
         <label :title="t('Для записей без своего стопа: на сколько процентов от цены входа стоит стоп')">{{ t('Стоп, % от входа') }}<input class="field" inputmode="decimal" :value="book.stopPct" @change="setNum('stopPct', $event, 0.01, 50)" /></label>
         <label :title="t('Для записей без своей цели: во сколько рисков цель')">{{ t('Цель, R') }}<input class="field" inputmode="decimal" :value="book.rr" @change="setNum('rr', $event, 0.1, 100)" /></label>
-        <label :title="t('Сколько долларов считать одним риском — в этих деньгах тесты показываются в сводке и календаре')">{{ t('Один риск, $') }}<input class="field" inputmode="decimal" :value="book.riskUsd" @change="setNum('riskUsd', $event, 0.01, 1e9)" /></label>
         <label :title="t('Сколько дней после входа следить за ценой: ход после тейка и сделки без исхода')">{{ t('Следить, дней') }}<input class="field" inputmode="numeric" :value="book.horizon" @change="setNum('horizon', $event, 1, 365)" /></label>
       </div>
       <label class="ts-check"><input type="radio" :checked="tests.def === book.id" @change="tests.def = book.id" /> {{ t('Журнал по умолчанию: сюда попадают записи с графика') }}</label>
+      <p v-if="confirmDelete && bookScenes.length" class="muted ts-note">{{ t('Сохранённые графики этого журнала удалятся вместе с ним: {n}', { n: bookScenes.length }) }}</p>
       <div class="ts-actions">
         <template v-if="confirmDelete">
           <button class="btn danger" @click="dropBook">{{ t('Удалить журнал и {n}', { n: plural(entries.length, ['запись', 'записи', 'записей'], ['entry', 'entries']) }) }}</button>
@@ -405,7 +416,7 @@ function workWith() {
         </template>
         <button v-else class="btn" @click="confirmDelete = true"><Icon name="trash" :size="16" /> {{ t('Удалить журнал') }}</button>
         <span class="grow" />
-        <button class="btn bordered" :title="t('Показать этот журнал в сводке, сделках и календаре')" @click="workWith">{{ t('Работать с ним') }}</button>
+        <button class="btn bordered" :title="t('Доски, список сделок и календарь по этому журналу: результат в R')" @click="workWith">{{ t('Разобрать как журнал') }}</button>
       </div>
     </JModal>
   </div>

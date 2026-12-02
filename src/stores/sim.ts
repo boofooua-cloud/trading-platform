@@ -223,7 +223,7 @@ export function seek(t: number) {
 
 // ---------- оповещения симуляции ----------
 
-export function addSimAlert(ref: SymbolRef, price: number, lastPrice: number) {
+export function addSimAlert(ref: SymbolRef, price: number, lastPrice: number): PriceAlert {
   const last = simPrice(ref) ?? lastPrice
   simAlerts.unshift({
     id: Math.random().toString(36).slice(2, 10),
@@ -234,6 +234,7 @@ export function addSimAlert(ref: SymbolRef, price: number, lastPrice: number) {
     createdAt: Date.now(),
   })
   void ensureM1(ref)
+  return simAlerts[0]
 }
 
 export function removeSimAlert(id: string): boolean {

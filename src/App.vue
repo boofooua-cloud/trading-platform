@@ -23,6 +23,10 @@ import { chartAt } from './chart/registry'
 import { applyPastedText, applySetup, setupTextFromUrl } from './chart/setup'
 import { applyShare } from './chart/share'
 import { decodeShare } from './lib/share'
+import { applyScene, applyTradeView } from './chart/scene'
+import { decodeTrade } from './lib/scene'
+import { loadTest } from './lib/testJournal'
+import { embedded } from './lib/embed'
 // синхронизация устройств запускается сама, если была включена
 import './stores/cloud'
 import { copyAll, snapshotAll } from './chart/snapshot'
@@ -40,6 +44,8 @@ const GoToDialog = defineAsyncComponent(() => import('./components/GoToDialog.vu
 const HotkeysDialog = defineAsyncComponent(() => import('./components/HotkeysDialog.vue'))
 const TextDialog = defineAsyncComponent(() => import('./components/TextDialog.vue'))
 const TradeTextDialog = defineAsyncComponent(() => import('./components/TradeTextDialog.vue'))
+const AlertDialog = defineAsyncComponent(() => import('./components/AlertDialog.vue'))
+const TestSaveDialog = defineAsyncComponent(() => import('./components/TestSaveDialog.vue'))
 const ColorsDialog = defineAsyncComponent(() => import('./components/ColorsDialog.vue'))
 const ViewDialog = defineAsyncComponent(() => import('./components/ViewDialog.vue'))
 const Dashboard = defineAsyncComponent(() => import('./components/Dashboard.vue'))
@@ -370,6 +376,13 @@ function onKey(e: KeyboardEvent) {
     handled = true
   }
   if (handled) e.preventDefault()
+  // во встроенном окне Esc, которому здесь нечего закрывать, закрывает само окно в журнале
+  else if (embedded && e.code === 'Escape') window.parent?.postMessage({ tvx: 'close' }, location.origin)
+}
+
+/** Адрес возвращается к обычному: при обновлении страницы присланное не применяется заново. Во встроенном окне — остаётся */
+function cleanUrl() {
+  if (!embedded) history.replaceState(null, '', new URL('./', location.href).pathname)
 }
 
 /** Сетап в адресе страницы: ссылка, которой поделились, или строка, дописанная к адресу руками */
@@ -409,6 +422,26 @@ function openFromUrl() {
     })
     return
   }
+  // запись журнала тестов: графики встают так же, как при сохранении
+  if (location.hash.startsWith('#test=')) {
+    const id = location.hash.slice(6)
+    loadTest(id).then((entry) => {
+      if (entry && applyScene(entry.scene)) {
+        app.testEntry = { id: entry.id, title: entry.title }
+        if (!embedded) toast(t('Запись журнала тестов «{title}» открыта: графики и рисунки — как при сохранении', { title: entry.title }), 'info', 6000)
+      } else toast(t('Запись журнала тестов не найдена: возможно, её удалили'), 'error')
+    })
+    cleanUrl()
+    return
+  }
+  // сделка из журнала: вход, выход, стоп и тейк на графике
+  if (location.hash.startsWith('#trade=')) {
+    const trade = decodeTrade(location.hash.slice(7))
+    if (trade) applyTradeView(trade)
+    else toast(t('Ссылка повреждена: не удалось прочитать сделку'), 'error')
+    cleanUrl()
+    return
+  }
   const text = setupTextFromUrl()
   if (!text) return
   const setup = parseSetup(text)
@@ -418,8 +451,11 @@ function openFromUrl() {
 }
 
 onMounted(() => {
-  scheduleDonatePulse()
-  startTips()
+  // встроенное в журнал окно только показывает график: без подсказок и напоминаний
+  if (!embedded) {
+    scheduleDonatePulse()
+    startTips()
+  }
   openFromUrl()
   // ссылку могли открыть в уже работающем приложении — тогда меняется только часть адреса после решётки
   window.addEventListener('hashchange', openFromUrl)
@@ -464,6 +500,8 @@ onBeforeUnmount(() => {
     <HotkeysDialog v-if="app.hotkeysOpen" />
     <TextDialog v-if="app.textEdit" :key="app.textEdit.id ?? 'new'" />
     <TradeTextDialog v-if="app.tradeTextOpen" />
+    <AlertDialog v-if="app.alertEdit" :key="app.alertEdit.id ?? 'new'" />
+    <TestSaveDialog v-if="app.testSaveOpen" />
     <ColorsDialog v-if="app.colorsOpen" />
     <ViewDialog v-if="app.viewOpen" />
     <TransferDialog v-if="app.transfer" />
