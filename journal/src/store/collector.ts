@@ -140,7 +140,7 @@ function apply(s: ServerStatus) {
   for (const a of list) {
     // счёт, удалённый из журнала на этом устройстве, сам не возвращается
     if (state.removed.includes(a.id)) continue
-    const view = { id: a.id, exchange: a.exchange, label: a.label || defaultLabel(a), hint: a.hint, addedAt: a.addedAt, expiresAt: a.expiresAt, kind: a.kind, unchecked: a.unchecked, server: true, local: false }
+    const view = { id: a.id, exchange: a.exchange, label: a.label || defaultLabel(a), hint: a.hint, addedAt: a.addedAt, expiresAt: a.expiresAt, kind: a.kind, unchecked: a.unchecked, depthDays: a.depthDays, server: true, local: false }
     const have = state.accounts.find((x) => x.id === a.id)
     if (have) Object.assign(have, view)
     else {
@@ -151,6 +151,9 @@ function apply(s: ServerStatus) {
     const st = a.status
     state.jobs[a.id] = { busy: st.busy, progress: st.progress, error: st.error, message: st.message }
     if (st.pulledAt) state.pulled[a.id] = st.pulledAt
+    // пока история загружается заново, начало загруженного ещё неизвестно
+    if (st.from) state.loadedFrom[a.id] = st.from
+    else delete state.loadedFrom[a.id]
     if (st.rev && taken[a.id] !== st.rev) void fetchData(a)
   }
   // счёт удалили на сервере (с другого устройства): сделки остаются, но обновляться он перестал
@@ -256,13 +259,28 @@ export function startTrial() {
 export function addServerAccount(exchange: ExchangeId, kind: AccountKind, label: string, apiKey: string, secret: string) {
   return act(async () => {
     const box = await sealKey(collector.info?.key ?? '', apiKey.trim(), secret.trim(), token)
-    // «всю доступную» (0) сервер понял бы как глубину по умолчанию — просим наибольшую, что он принимает
-    const a = await api<ServerAccount>('POST', '/v1/journal/accounts', { token, body: { exchange, kind, label, box, depthDays: prefs.depthDays || 730 } })
+    const a = await api<ServerAccount>('POST', '/v1/journal/accounts', { token, body: { exchange, kind, label, box, depthDays: serverDepth(prefs.depthDays) } })
     // счёт могли раньше удалить из журнала — раз добавляют снова, он нужен
     state.removed = state.removed.filter((x) => x !== a.id)
     schedule(0)
     return a
   })
+}
+
+/** «всю доступную» (0) сервер понял бы как ошибку — просим наибольшую глубину, что он принимает */
+const serverDepth = (days: number) => days || 730
+
+/**
+ * Меняет глубину истории серверного счёта. Глубже загруженного — сервер загружает историю заново
+ * с новой даты; журнал заменит сделки, когда она загрузится вся, а до тех пор показывает прежние.
+ */
+export async function setServerDepth(id: string, days: number) {
+  const a = state.accounts.find((x) => x.id === id)
+  const was = a?.depthDays
+  if (a) a.depthDays = serverDepth(days)
+  const ok = await act(() => api('PATCH', `/v1/journal/accounts/${id}`, { token, body: { depthDays: serverDepth(days) } }))
+  if (!ok && a) a.depthDays = was
+  schedule(800)
 }
 
 /** Удаляет счёт с сервера (ключ и собранную историю) и из журнала */

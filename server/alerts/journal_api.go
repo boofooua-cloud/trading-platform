@@ -19,7 +19,7 @@ import (
 //	POST   /v1/journal/trial                      → {paidUntil}   включить пробный срок (раз в полгода, пока нет подписки)
 //	POST   /v1/journal/pay       {days}            → {url}   счёт на оплату в Crypto Bot
 //	POST   /v1/journal/accounts  {exchange, kind, label, box, depthDays} → счёт
-//	PATCH  /v1/journal/accounts/{id}  {label}
+//	PATCH  /v1/journal/accounts/{id}  {label?, depthDays?}   имя и глубина истории (глубже — история загружается заново)
 //	DELETE /v1/journal/accounts/{id}              — удалить счёт, его ключ и историю
 //	POST   /v1/journal/accounts/{id}/refresh      — догрузить сейчас
 //	GET    /v1/journal/accounts/{id}/data?gen=&f=&u=  → порция исполнений и фандинга
@@ -235,13 +235,26 @@ func (ja *JournalAPI) rename(w http.ResponseWriter, r *http.Request, q jReq) {
 		return
 	}
 	var body struct {
-		Label string `json:"label"`
+		Label     *string `json:"label"`
+		DepthDays *int    `json:"depthDays"`
 	}
-	if !readJSON(r, &body) {
+	if !readJSON(r, &body) || (body.Label == nil && body.DepthDays == nil) {
 		writeErr(w, 400, "bad_request")
 		return
 	}
-	ja.done(w, ja.j.Rename(q.chat, id, body.Label))
+	var err error
+	if body.DepthDays != nil {
+		err = ja.j.SetDepth(q.chat, id, *body.DepthDays)
+	}
+	if err == nil && body.Label != nil {
+		err = ja.j.Rename(q.chat, id, *body.Label)
+	}
+	var je *JError
+	if errors.As(err, &je) && je.Code == "bad-request" {
+		writeErr(w, 400, "bad_request")
+		return
+	}
+	ja.done(w, err)
 }
 
 func (ja *JournalAPI) remove(w http.ResponseWriter, r *http.Request, q jReq) {

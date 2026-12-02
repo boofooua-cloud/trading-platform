@@ -705,6 +705,134 @@ func TestJournalResume(t *testing.T) {
 	}
 }
 
+func TestJournalDepth(t *testing.T) {
+	r := newJRig(t, false)
+	now := r.now.UnixMilli()
+	r.ex.add(fakeFill{id: "1", sym: "SOLUSDT", t: now - 100*dayMs, side: 1, px: 150, qty: 1})
+	r.ex.add(fakeFill{id: "2", sym: "SOLUSDT", t: now - 20*dayMs, side: -1, px: 151, qty: 1})
+	v, err := r.j.AddAccount(context.Background(), 7, "ru", "bybit", kindLive, "", bbCreds, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.syncAll()
+	view := func() AccountView { return r.j.Status(7).Accounts[0] }
+	if fills, _, _ := r.rows(7, v.ID); len(fills) != 1 || view().Status.From != now-30*dayMs || view().DepthDays != 30 {
+		t.Fatalf("за 30 дней: %d исполнений, с %d", len(fills), view().Status.From)
+	}
+	gen, rev := view().Gen, view().Status.Rev
+
+	// меньше загруженного — ничего не стирается и заново не грузится
+	if err := r.j.SetDepth(7, v.ID, 10); err != nil {
+		t.Fatal(err)
+	}
+	if fills, _, _ := r.rows(7, v.ID); len(fills) != 1 || view().Gen != gen || view().Status.PulledAt == 0 {
+		t.Fatal("уменьшение глубины тронуло историю")
+	}
+
+	// глубже — история загружается заново; журнал до конца загрузки видит прежнюю версию
+	r.now = r.now.Add(time.Minute)
+	if err := r.j.SetDepth(7, v.ID, 365); err != nil {
+		t.Fatal(err)
+	}
+	if fills, _, _ := r.rows(7, v.ID); len(fills) != 0 || view().Gen == gen || view().Status.Rev != rev || view().Status.PulledAt != 0 {
+		t.Fatalf("история не начата заново: gen %d→%d, rev %d→%d", gen, view().Gen, rev, view().Status.Rev)
+	}
+	r.syncAll()
+	if fills, _, _ := r.rows(7, v.ID); len(fills) != 2 || view().Status.From != r.now.UnixMilli()-365*dayMs || view().Status.Rev != rev+1 {
+		t.Fatalf("после догрузки: %d исполнений, с %d", len(fills), view().Status.From)
+	}
+	if err := r.j.SetDepth(7, v.ID, 0); err == nil {
+		t.Fatal("принята глубина 0")
+	}
+	if err := r.j.SetDepth(7, "nope", 30); err != errJNotFound {
+		t.Fatalf("чужой счёт: %v", err)
+	}
+
+	// глубже, чем отдаёт биржа, — не повод грузить заново
+	gen = view().Gen
+	if err := r.j.SetDepth(7, v.ID, 730); err != nil {
+		t.Fatal(err)
+	}
+	r.syncAll()
+	if view().Gen == gen || view().Status.From != r.now.UnixMilli()-bybitDepth {
+		t.Fatalf("до глубины биржи не догрузилось: с %d", view().Status.From)
+	}
+	gen = view().Gen
+	for _, d := range []int{729, 730, 400} {
+		r.now = r.now.Add(16 * time.Minute)
+		if err := r.j.SetDepth(7, v.ID, d); err != nil {
+			t.Fatal(err)
+		}
+		r.syncAll()
+	}
+	if view().Gen != gen {
+		t.Fatal("история загружена заново, хотя глубже биржа не отдаёт")
+	}
+}
+
+func TestJournalDepthWhileBusy(t *testing.T) {
+	r := newJRig(t, false)
+	now := r.now.UnixMilli()
+	r.ex.add(fakeFill{id: "1", sym: "SOLUSDT", t: now - 100*dayMs, side: 1, px: 150, qty: 1})
+	r.ex.add(fakeFill{id: "2", sym: "SOLUSDT", t: now - 20*dayMs, side: -1, px: 151, qty: 1})
+	v, err := r.j.AddAccount(context.Background(), 7, "ru", "bybit", kindLive, "", bbCreds, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.syncAll()
+	gen := r.j.Status(7).Accounts[0].Gen
+	// загрузка идёт: история стирается не сразу, а когда она закончится
+	r.j.mu.Lock()
+	_, a := r.j.find(7, v.ID)
+	a.busy = true
+	r.j.mu.Unlock()
+	if err := r.j.SetDepth(7, v.ID, 180); err != nil {
+		t.Fatal(err)
+	}
+	if fills, _, _ := r.rows(7, v.ID); len(fills) != 1 || r.j.Status(7).Accounts[0].Gen != gen {
+		t.Fatal("история стёрта посреди загрузки")
+	}
+	r.j.syncAccount(context.Background(), 7, v.ID)
+	if r.j.Status(7).Accounts[0].Gen == gen {
+		t.Fatal("после загрузки история не начата заново")
+	}
+	r.syncAll()
+	if fills, _, _ := r.rows(7, v.ID); len(fills) != 2 {
+		t.Fatalf("исполнений %d", len(fills))
+	}
+}
+
+func TestJournalDepthLegacy(t *testing.T) {
+	r := newJRig(t, false)
+	r.ex.add(fakeFill{id: "1", sym: "SOLUSDT", t: r.now.UnixMilli() - 20*dayMs, side: 1, px: 150, qty: 1})
+	v, err := r.j.AddAccount(context.Background(), 7, "ru", "binance", kindLive, "", bnCreds, 365)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.syncAll()
+	added := r.j.Status(7).Accounts[0].AddedAt
+	// Binance глубже 88 дней не отдаёт
+	if from := r.j.Status(7).Accounts[0].Status.From; from != added-binanceDepth {
+		t.Fatalf("с %d, ждали %d", from, added-binanceDepth)
+	}
+	// счёт загружен до того, как сервер запоминал начало истории: оно считается от даты добавления
+	r.j.mu.Lock()
+	_, a := r.j.find(7, v.ID)
+	a.St.From = 0
+	a.DepthDays = 30
+	r.j.mu.Unlock()
+	if from := r.j.Status(7).Accounts[0].Status.From; from != added-30*dayMs {
+		t.Fatalf("старый счёт: с %d", from)
+	}
+	r.now = r.now.Add(time.Hour)
+	if err := r.j.SetDepth(7, v.ID, 10); err != nil {
+		t.Fatal(err)
+	}
+	if from := r.j.Status(7).Accounts[0].Status.From; from != added-30*dayMs {
+		t.Fatalf("после уменьшения глубины начало сдвинулось: %d", from)
+	}
+}
+
 func TestJournalSubscription(t *testing.T) {
 	r := newJRig(t, true)
 	ctx := context.Background()
@@ -973,6 +1101,15 @@ func TestJournalAPI(t *testing.T) {
 	}
 	if code, _ := call("PATCH", "/v1/journal/accounts/"+id, token, map[string]string{"label": "Новое имя"}); code != 200 {
 		t.Fatalf("переименование: %d", code)
+	}
+	if code, _ := call("PATCH", "/v1/journal/accounts/"+id, token, map[string]int{"depthDays": 0}); code != 400 {
+		t.Fatalf("глубина 0: %d", code)
+	}
+	if code, _ := call("PATCH", "/v1/journal/accounts/"+id, token, map[string]any{}); code != 400 {
+		t.Fatalf("пустая правка: %d", code)
+	}
+	if code, _ := call("PATCH", "/v1/journal/accounts/"+id, token, map[string]int{"depthDays": 7}); code != 200 {
+		t.Fatalf("глубина: %d", code)
 	}
 	if code, _ := call("POST", "/v1/journal/accounts/"+id+"/refresh", token, nil); code != 200 {
 		t.Fatalf("обновление: %d", code)

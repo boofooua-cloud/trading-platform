@@ -227,7 +227,8 @@ alerts.example.com {
 | `POST /v1/journal/trial` | включить пробный срок `{paidUntil}`; 409 — сейчас он недоступен |
 | `POST /v1/journal/pay` `{days}` | счёт на оплату срока `{url}`; сроки — в `plans` из `info` |
 | `POST /v1/journal/accounts` `{exchange, kind, label, box, depthDays}` | добавить счёт; `kind`: `live`, `demo`, `copy`; `box` — зашифрованные ключ и секрет; 422 — биржа не приняла ключ |
-| `PATCH`, `DELETE /v1/journal/accounts/{id}` | переименовать; удалить счёт вместе с ключом и историей |
+| `PATCH /v1/journal/accounts/{id}` `{label?, depthDays?}` | переименовать; сменить глубину истории (глубже загруженного — история загружается заново с новой даты, журнал заменит сделки, когда она загрузится) |
+| `DELETE /v1/journal/accounts/{id}` | удалить счёт вместе с ключом и историей |
 | `POST /v1/journal/accounts/{id}/refresh` | догрузить сейчас |
 | `GET /v1/journal/accounts/{id}/data?gen=&f=&u=` | исполнения и фандинг с позиций, до которых журнал их уже забрал |
 | `DELETE /v1/journal` | удалить все счета с ключами и историей |

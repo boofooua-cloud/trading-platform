@@ -229,7 +229,8 @@ Trade collection for the journal (the same device key; the device must be linked
 | `POST /v1/journal/trial` | turn the trial on `{paidUntil}`; 409 means it is not available now |
 | `POST /v1/journal/pay` `{days}` | an invoice for a period `{url}`; periods are in `plans` from `info` |
 | `POST /v1/journal/accounts` `{exchange, kind, label, box, depthDays}` | add an account; `kind`: `live`, `demo`, `copy`; `box` is the encrypted key and secret; 422 means the exchange rejected the key |
-| `PATCH`, `DELETE /v1/journal/accounts/{id}` | rename; remove the account with its key and history |
+| `PATCH /v1/journal/accounts/{id}` `{label?, depthDays?}` | rename; change the history depth (deeper than loaded — the history is reloaded from the new date, the journal replaces trades when it is done) |
+| `DELETE /v1/journal/accounts/{id}` | remove the account with its key and history |
 | `POST /v1/journal/accounts/{id}/refresh` | update now |
 | `GET /v1/journal/accounts/{id}/data?gen=&f=&u=` | fills and funding from the positions the journal has already fetched up to |
 | `DELETE /v1/journal` | remove all accounts with keys and history |
