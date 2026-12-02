@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { learn } from '../stores/tips'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import { sameSymbol, symbolKey, EXCHANGE_NAMES, MARKET_NAMES, type SymbolRef } from '../types'
@@ -68,6 +69,7 @@ function onDown(e: PointerEvent, r: SymbolRef) {
   pressAt = { x: e.clientX, y: e.clientY }
   pressTimer = window.setTimeout(() => {
     longPressed = true
+    learn('touch-pick')
     togglePick(r)
     navigator.vibrate?.(15)
   }, 450)
@@ -83,6 +85,7 @@ function onRowClick(e: MouseEvent, r: SymbolRef) {
     longPressed = false
     return
   }
+  if (e.shiftKey || e.ctrlKey || e.metaKey) learn('multi-pick')
   if (e.shiftKey) pickRange(r)
   else if (e.ctrlKey || e.metaKey || (touch && picked.value.size)) togglePick(r)
   else {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tips, toggleTips } from '../stores/tips'
 import { computed, reactive } from 'vue'
 import Icon from './Icon.vue'
 import Dropdown from './Dropdown.vue'
@@ -380,6 +381,7 @@ loadStars()
     </button>
     <a v-if="!isPhone" class="btn" href="./journal/" :title="t('Журнал сделок: статистика по вашим сделкам на бирже')" :aria-label="t('Журнал сделок: статистика по вашим сделкам на бирже')"><Icon name="trendUp" /></a>
     <button v-if="!isPhone" class="btn" :title="t('Обучение: видео-обзор терминала')" @click="app.tutorialOpen = true"><Icon name="learn" /></button>
+    <button v-if="!isPhone" class="btn" :class="{ on: tips.current }" :title="t('Подсказка дня: приёмы работы с терминалом')" :aria-label="t('Подсказка дня: приёмы работы с терминалом')" @click="toggleTips"><Icon name="bulb" /></button>
     <button v-if="!isPhone" class="btn" :title="t('Горячие клавиши (?)')" @click="app.hotkeysOpen = true"><Icon name="keyboard" /></button>
     <button v-if="!isPhone" class="btn" :class="{ on: app.panelOpen }" :title="t('Боковая панель')" @click="togglePanel(app.panel)">
       <Icon name="panel" />

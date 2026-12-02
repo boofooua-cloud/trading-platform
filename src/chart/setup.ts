@@ -1,3 +1,4 @@
+import { learn } from '../stores/tips'
 import { sameSymbol, symbolKey, type SymbolRef } from '../types'
 import { app, activePane, isPhone, paneCount, toast } from '../stores/app'
 import { addDrawing, drawings, selection, styleFor } from '../stores/drawings'
@@ -157,6 +158,7 @@ export function recognize(text: string): Pasted | null {
 export function applyPastedText(text: string): boolean {
   const r = recognize(text)
   if (!r) return false
+  learn(r.kind === 'signal' ? 'position-text' : r.kind === 'batch' ? 'batch-paste' : 'paste-setup')
   if (r.kind === 'signal') applySignal(r.signal)
   else if (r.kind === 'batch') applyBatch(r.list, r.skipped)
   else applyPastedSetup(r.setup)
@@ -174,6 +176,7 @@ export async function pasteFromClipboard() {
   } catch {
     /* нет разрешения или буфер недоступен — попросим вставить вручную */
   }
+  learn('touch-paste')
   if (text.trim() && applyPastedText(text)) return
   app.pasteDraft = text.trim().slice(0, 2000)
   app.tradeTextOpen = true

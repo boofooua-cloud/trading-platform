@@ -33,12 +33,20 @@ watch(
     try {
       const res = await fetch(base + FILES[l].chapters)
       if (res.ok && l === lang.value) chapters.value = await res.json()
+      openAsked()
     } catch {
       /* без оглавления видео всё равно можно смотреть */
     }
   },
   { immediate: true },
 )
+
+/** Окно открыли из подсказки дня — сразу переходим к части, где этот приём показан */
+function openAsked() {
+  const c = app.tutorialChapter == null ? undefined : chapters.value[app.tutorialChapter]
+  app.tutorialChapter = null
+  if (c) jump(c)
+}
 
 function jump(c: Chapter) {
   const v = video.value
@@ -58,7 +66,7 @@ const mmss = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).
 </script>
 
 <template>
-  <Modal :title="t('Обучение')" :width="1180" @close="app.tutorialOpen = false">
+  <Modal :title="t('Обучение')" :width="1180" @close="(app.tutorialOpen = false), (app.tutorialChapter = null)">
     <div class="tu">
       <div class="player">
         <video :key="lang" ref="video" controls playsinline preload="metadata" :src="base + FILES[lang].video" @timeupdate="onTime" @error="failed = true">
