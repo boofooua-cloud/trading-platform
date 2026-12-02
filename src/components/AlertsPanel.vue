@@ -5,6 +5,8 @@ import { EXCHANGE_NAMES, MARKET_NAMES, symbolKey } from '../types'
 import { app, activePane, setSymbol } from '../stores/app'
 import { tickers, useTickers } from '../stores/tickers'
 import Dropdown from './Dropdown.vue'
+import NotifyDialog from './NotifyDialog.vue'
+import { errorText, notify, notifyOn, rejectText, serverUrl } from '../stores/notify'
 import {
   alerts,
   addAlert,
@@ -83,6 +85,11 @@ function removeAll() {
   if (confirm(t('Удалить все оповещения ({n})?', { n: alerts.length }))) clearAllAlerts()
 }
 
+const notifyOpen = ref(false)
+const channels = computed(() =>
+  notify.telegram && notify.push ? t('Telegram и пуши: включено') : notify.telegram ? t('Telegram: подключено') : t('Пуш-уведомления: включены'),
+)
+
 const fmt = (a: (typeof alerts)[number]) => fmtPrice(a.price, precisionOf(symbolKey(a.ref), a.price))
 const time = (ms: number) => new Date(ms).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 </script>
@@ -98,8 +105,17 @@ const time = (ms: number) => new Date(ms).toLocaleString(locale(), { day: '2-dig
       <p v-if="notifySupported && permission === 'default'" class="hint">
         <button type="button" class="link" @click="allow">{{ t('Разрешить уведомления') }}</button>{{ t(', чтобы получать их, когда вкладка в фоне.') }}
       </p>
-      <p v-else-if="permission === 'denied'" class="hint muted">{{ t('Уведомления браузера выключены — сигнал придёт только в открытом приложении.') }}</p>
+      <p v-else-if="permission === 'denied' && !notifyOn" class="hint muted">{{ t('Уведомления браузера выключены — сигнал придёт только в открытом приложении.') }}</p>
+      <p v-if="notifyOn" class="hint">
+        <button type="button" class="link-plain" @click="notifyOpen = true">
+          <Icon name="bellRing" :size="14" />{{ channels }}<span v-if="notify.error" class="down"> · {{ errorText(notify.error) }}</span>
+        </button>
+      </p>
+      <p v-else-if="serverUrl" class="hint">
+        <button type="button" class="link" @click="notifyOpen = true">{{ t('Получать оповещения в Telegram или пушами') }}</button>{{ t(' — даже когда терминал закрыт.') }}
+      </p>
     </form>
+    <NotifyDialog v-if="notifyOpen" @close="notifyOpen = false" />
 
     <div v-if="alerts.length" class="al-bar">
       <span class="muted">{{ t('ждут {waiting} · сработали {done}', { waiting: waitingAlerts, done: doneAlerts }) }}</span>
@@ -113,6 +129,7 @@ const time = (ms: number) => new Date(ms).toLocaleString(locale(), { day: '2-dig
           <button class="menu-item" :disabled="!unreadAlerts" @click="markAllRead(), close()"><Icon name="checkAll" :size="16" />{{ t('Прочитать все') }}</button>
           <button class="menu-item" :disabled="!doneAlerts" @click="rearmDone(lastOf), close()"><Icon name="bell" :size="16" />{{ t('Включить сработавшие снова') }}</button>
           <button class="menu-item" :disabled="!doneAlerts" @click="clearDone(), close()"><Icon name="trash" :size="16" />{{ t('Удалить сработавшие') }}</button>
+          <button class="menu-item" @click="(notifyOpen = true), close()"><Icon name="bellRing" :size="16" />{{ t('Уведомления при закрытом терминале') }}</button>
           <div class="menu-sep" />
           <button class="menu-item" @click="removeAll(), close()"><Icon name="trash" :size="16" />{{ t('Удалить все') }}</button>
         </template>
@@ -128,7 +145,10 @@ const time = (ms: number) => new Date(ms).toLocaleString(locale(), { day: '2-dig
             <span class="tag" :class="a.ref.exchange">{{ EXCHANGE_NAMES[a.ref.exchange] }} · {{ MARKET_NAMES[a.ref.market] }}</span>
           </span>
           <span :class="a.dir === 'up' ? 'up' : 'down'">{{ a.dir === 'up' ? '≥' : '≤' }} {{ fmt(a) }}</span>
-          <span class="muted status">{{ a.active ? t('Ждёт') : t('Сработало {time}', { time: a.triggeredAt ? time(a.triggeredAt) : '' }) }}</span>
+          <span class="muted status"
+            >{{ a.active ? t('Ждёт') : t('Сработало {time}', { time: a.triggeredAt ? time(a.triggeredAt) : '' }) }}
+            <span v-if="a.active && notifyOn && notify.rejected[a.id]" class="down" :title="rejectText(notify.rejected[a.id])">· {{ t('уведомление не придёт') }}</span></span
+          >
         </button>
         <button v-if="!a.active && !a.read" class="btn sm" :title="t('Отметить прочитанным')" @click="a.read = true"><Icon name="check" :size="16" /></button>
         <button v-if="!a.active" class="btn sm" :title="t('Включить снова')" @click="rearmAlert(a, lastOf(a))"><Icon name="bell" :size="16" /></button>
@@ -169,6 +189,15 @@ const time = (ms: number) => new Date(ms).toLocaleString(locale(), { day: '2-dig
 .link {
   color: var(--accent);
   text-decoration: underline;
+}
+.link-plain {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+}
+.link-plain:hover {
+  color: var(--text);
 }
 .al-list {
   flex: 1;

@@ -8,3 +8,6 @@ dist-extension.zip
 dist-extension-*
 .e2e
 dist-extension-firefox
+server/alerts/.env
+server/alerts/compose.yml
+server/alerts/data
