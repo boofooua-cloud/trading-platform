@@ -47,7 +47,7 @@ export const cloud = reactive({
 
 // ---------- документы ----------
 
-const syncable = () => state.accounts.filter((a) => !a.demo)
+const syncable = () => state.accounts.filter((a) => !a.demo && !a.test)
 
 function docIds(): string[] {
   const ids = new Set<string>()
@@ -71,7 +71,7 @@ function getDoc(id: string): unknown {
   const [kind, acct, part] = id.split(':')
   if (kind === 'a') {
     if (state.removed.includes(acct)) return null
-    const a = state.accounts.find((x) => x.id === acct && !x.demo)
+    const a = state.accounts.find((x) => x.id === acct && !x.demo && !x.test)
     return a ? accountDoc(a) : undefined
   }
   if (kind === 'u') return USER_DOCS[acct]?.get()

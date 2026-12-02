@@ -7,7 +7,7 @@ import { DEFAULT_FAVORITE_TFS, getTf, isTf, TIMEFRAMES } from '../lib/timeframes
 
 export type ChartType = 'candles' | 'hollow' | 'bars' | 'heikin' | 'line' | 'area'
 export type ScaleMode = 'normal' | 'log' | 'percent'
-export type PanelId = 'screener' | 'watchlist' | 'checklist' | 'alerts'
+export type PanelId = 'screener' | 'watchlist' | 'checklist' | 'alerts' | 'journal'
 export type MobileTab = 'chart' | PanelId
 /** Разделы телефонной навигации */
 export const MOBILE_TABS: { id: MobileTab; label: string; icon: string }[] = [
@@ -278,7 +278,7 @@ const firstRun = (() => {
     return false
   }
 })()
-const PANELS: PanelId[] = ['screener', 'watchlist', 'checklist', 'alerts']
+const PANELS: PanelId[] = ['screener', 'watchlist', 'checklist', 'alerts', 'journal']
 
 function sanitizeTemplates(raw: unknown): Template[] {
   if (!Array.isArray(raw)) return []

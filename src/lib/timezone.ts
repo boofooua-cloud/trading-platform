@@ -12,7 +12,8 @@ export interface TimeZoneOption {
   name: string
 }
 
-export const LOCAL_TZ = 'local'
+import { LOCAL_TZ, tzOffsetSec } from './tzoffset'
+export { LOCAL_TZ, tzOffsetSec }
 
 export const TIMEZONES: TimeZoneOption[] = [
   { id: LOCAL_TZ, name: 'Как на устройстве' },
@@ -49,8 +50,6 @@ export const TIMEZONES: TimeZoneOption[] = [
   { id: 'Pacific/Auckland', name: 'Окленд' },
 ]
 
-const formatters = new Map<string, Intl.DateTimeFormat>()
-
 /** Пояс понятен браузеру */
 export function isTimeZone(id: unknown): id is string {
   if (id === LOCAL_TZ || id === 'UTC') return true
@@ -61,34 +60,6 @@ export function isTimeZone(id: unknown): id is string {
   } catch {
     return false
   }
-}
-
-/** Сдвиг пояса от UTC в секундах на момент atMs (с учётом летнего времени на этот момент) */
-export function tzOffsetSec(id: string, atMs = Date.now()): number {
-  if (id === LOCAL_TZ) return -new Date(atMs).getTimezoneOffset() * 60
-  if (id === 'UTC') return 0
-  let f = formatters.get(id)
-  if (!f) {
-    try {
-      f = new Intl.DateTimeFormat('en-US', {
-        timeZone: id,
-        hourCycle: 'h23',
-        year: 'numeric',
-        month: 'numeric',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: 'numeric',
-        second: 'numeric',
-      })
-    } catch {
-      return -new Date(atMs).getTimezoneOffset() * 60
-    }
-    formatters.set(id, f)
-  }
-  const p: Record<string, number> = {}
-  for (const part of f.formatToParts(new Date(atMs))) if (part.type !== 'literal') p[part.type] = +part.value
-  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second)
-  return Math.round((asUtc - Math.floor(atMs / 1000) * 1000) / 60_000) * 60
 }
 
 /** «UTC+3», «UTC−3:30», «UTC» */

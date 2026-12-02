@@ -5,13 +5,13 @@ import { EXCHANGES } from '../core/protocol'
 import { netOf } from '../core/types'
 import { fmtDateTime, fmtMoney, fmtPrice, fmtQty, fmtSpan } from '../lib/format'
 import { t } from '../lib/i18n'
-import { allCats, allExits, allTags, notes, setNote } from '../store/journal'
-import { accountOf, pickAccounts, tradesOf, tvxLink, ui } from '../store/view'
+import { allCats, allExits, allTags, notes, setNote, state } from '../store/journal'
+import { accountOf, tradesOf, tvxLink, ui } from '../store/view'
 import TagEditor from './TagEditor.vue'
 
 /** Боковая карточка сделки: цифры, метки, заметка, переход на график tvx */
 // сделку могли открыть с любой доски — ищем среди всех счетов
-const trade = computed(() => (ui.open ? (tradesOf(pickAccounts([])).find((x) => x.id === ui.open) ?? null) : null))
+const trade = computed(() => (ui.open ? (tradesOf(state.accounts.map((a) => a.id)).find((x) => x.id === ui.open) ?? null) : null))
 const account = computed(() => (trade.value ? accountOf(trade.value.acct) : undefined))
 const note = computed(() => (trade.value ? notes[trade.value.id] : undefined))
 const tone = (v: number) => (v > 0 ? 'up' : v < 0 ? 'down' : '')

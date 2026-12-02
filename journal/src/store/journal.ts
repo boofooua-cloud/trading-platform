@@ -29,6 +29,9 @@ export interface AccountView extends Account {
   unchecked?: boolean
   /** глубина истории серверного счёта, дней (у счетов моста она в prefs.depths) */
   depthDays?: number
+  /** журнал тестов (store/testbooks.ts): сделки «на бумаге», на устройстве не сохраняется и не синхронизируется */
+  test?: boolean
+  color?: string
 }
 
 export interface Job {
@@ -63,7 +66,7 @@ export const notes = reactive<Record<string, Note & { o: number }>>({})
 export const prefs = reactive({
   /** период и счета для списка сделок и журнала (у досок они свои) */
   range: { id: '30d' } as Period,
-  /** пусто — все счета */
+  /** пусто — все настоящие счета (журналы тестов выбираются явно) */
   accounts: [] as string[],
   /** на сколько дней назад грузить историю при первом подключении счёта; 0 — всю, что отдаёт биржа */
   depthDays: 180,
@@ -84,7 +87,7 @@ export const quarterOf = (ms: number) => Math.floor(ms / (91 * 86_400_000))
 // ---------- загрузка сохранённого ----------
 
 export const persistAccounts = () => {
-  kvSet('accounts', JSON.parse(JSON.stringify(state.accounts.filter((a) => !a.demo))))
+  kvSet('accounts', JSON.parse(JSON.stringify(state.accounts.filter((a) => !a.demo && !a.test))))
   kvSet('removed', [...state.removed])
   kvSet('pulled', { ...state.pulled })
 }

@@ -8,10 +8,12 @@ import type { LabelCtx, WidgetDef } from '../lib/catalog'
 import { t } from '../lib/i18n'
 import type { Board } from './boards'
 import { settings } from './extras'
+import { tests } from '../../../src/stores/tests'
 import { marks, prefs, snapshots, state, trades, tzMin } from './journal'
+import { entryIdOf, isTest } from './testbooks'
 
 /** Что сейчас на экране: раздел, отбор сделок, открытая сделка */
-export type Tab = 'board' | 'trades' | 'journal' | 'risk' | 'notes' | 'accounts'
+export type Tab = 'board' | 'trades' | 'journal' | 'risk' | 'tests' | 'notes' | 'accounts'
 
 export const ui = reactive({
   tab: 'board' as Tab,
@@ -46,10 +48,28 @@ export const periodLabel = (p: Period): string => {
 
 export const rangeOf = (p: Period): Range => periodRange(p, ui.now, tzMin, settings.weekStart)
 
-/** Счета, которые показываются: выбранные (из тех, что есть) или все */
+/**
+ * С чем работаем, когда ничего не выбрано: все настоящие счета. Журналы тестов в общий итог сами
+ * не подмешиваются — их выбирают явно; если настоящих счетов нет, показываются тесты.
+ */
+export function defaultAccounts(): string[] {
+  const real = state.accounts.filter((a) => !a.test)
+  return (real.length ? real : state.accounts).map((a) => a.id)
+}
+
+/** Счета и журналы тестов, которые показываются: выбранные (из тех, что есть) или набор по умолчанию */
 export function pickAccounts(selected: string[]): string[] {
   const have = selected.filter((id) => state.accounts.some((a) => a.id === id))
-  return have.length ? have : state.accounts.map((a) => a.id)
+  return have.length ? have : defaultAccounts()
+}
+
+/** Отмечает или снимает источник; набор, совпавший с набором по умолчанию, хранится пустым */
+export function toggleAccount(selected: string[], id: string): string[] {
+  const set = new Set(pickAccounts(selected))
+  if (set.has(id)) set.delete(id)
+  else set.add(id)
+  const def = defaultAccounts()
+  return !set.size || (set.size === def.length && def.every((x) => set.has(x))) ? [] : state.accounts.map((a) => a.id).filter((x) => set.has(x))
 }
 
 export const tradesOf = (accounts: string[]): Trade[] => accounts.flatMap((id) => trades[id] ?? [])
@@ -90,7 +110,8 @@ export interface BoardData {
 }
 
 export function boardData(b: Board): BoardData {
-  const accounts = pickAccounts(b.accounts)
+  // у доски без своего выбора — общий выбор источников из шапки
+  const accounts = b.accounts.length ? pickAccounts(b.accounts) : shownAccounts.value
   const pool = tradesOf(accounts)
   const range = rangeOf(b.period)
   const equity = equityOf(accounts)
@@ -123,14 +144,16 @@ export function widgetData(d: BoardData, b: Board, w: WidgetDef): { trades: Trad
 /** Ссылка, открывающая сделку на графике tvx: монета, биржа, сторона и день входа */
 export function tvxLink(tr: Trade): string {
   const d = new Date(tr.open)
+  const entry = isTest(tr.acct) ? tests.entries.find((e) => e.id === entryIdOf(tr.id)) : undefined
   const setup = formatSetup({
     date: { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() },
-    exchange: accountOf(tr.acct)?.exchange,
-    market: 'futures',
+    exchange: entry?.ex ?? accountOf(tr.acct)?.exchange,
+    market: entry?.mk ?? 'futures',
     symbol: tr.sym,
     side: tr.side > 0 ? 'long' : 'short',
   })
-  return new URL('../', new URL('./', location.href)).href + '?q=' + encodeURIComponent(setup)
+  // j — сама сделка: терминал откроет её день в панели «Журнал» и покажет позицию на графике
+  return new URL('../', new URL('./', location.href)).href + '?q=' + encodeURIComponent(setup) + '&j=' + encodeURIComponent(tr.id)
 }
 
 /** Адрес самого tvx — журнал лежит в его подпапке */

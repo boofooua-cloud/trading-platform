@@ -5,6 +5,8 @@ import { fmtPrice, precisionOf } from '../lib/format'
 import { onTicker, watchTicker } from './tickers'
 import { toast } from './app'
 import { t } from '../lib/i18n'
+import { learn } from './tips'
+import { addSimAlert, removeSimAlert, setSimFire, sim, simAlerts, simPrice } from './sim'
 
 export interface PriceAlert {
   id: string
@@ -28,7 +30,17 @@ const clean = (list: unknown): PriceAlert[] => (Array.isArray(list) ? list.filte
 export const alerts = reactive<PriceAlert[]>(clean(load<PriceAlert[]>('alerts', [])))
 persist('alerts', alerts, () => alerts)
 
+/**
+ * Оповещения, с которыми сейчас работают: в симуляторе — её собственные (останавливают симуляцию
+ * и никуда не отправляются), иначе обычные.
+ */
+export const shownAlerts = computed(() => (sim.on ? simAlerts : alerts))
+
 export function addAlert(ref: SymbolRef, price: number, lastPrice: number) {
+  if (sim.on) {
+    learn('sim-alert')
+    return addSimAlert(ref, price, lastPrice)
+  }
   alerts.unshift({
     id: Math.random().toString(36).slice(2, 10),
     ref: { exchange: ref.exchange, market: ref.market, symbol: ref.symbol },
@@ -41,6 +53,7 @@ export function addAlert(ref: SymbolRef, price: number, lastPrice: number) {
 }
 
 export function removeAlert(id: string) {
+  if (removeSimAlert(id)) return
   const i = alerts.findIndex((a) => a.id === id)
   if (i >= 0) alerts.splice(i, 1)
 }
@@ -65,6 +78,7 @@ export function markFired(a: PriceAlert, at: number, last: number) {
 /** Переносит оповещение на другую цену (линию тянут мышью по графику) */
 export function moveAlert(a: PriceAlert, price: number, lastPrice: number) {
   if (!(price > 0)) return
+  if (simAlerts.includes(a)) lastPrice = simPrice(a.ref) ?? lastPrice
   a.price = price
   // сторона пересчитывается сразу: иначе, протащив линию через цену, получили бы мгновенное срабатывание
   a.dir = price >= lastPrice ? 'up' : 'down'
@@ -153,6 +167,11 @@ function fire(a: PriceAlert, last: number) {
       })
   }
 }
+
+setSimFire(() => {
+  beep()
+  navigator.vibrate?.([200, 100, 200])
+})
 
 let audio: AudioContext | null = null
 function beep() {

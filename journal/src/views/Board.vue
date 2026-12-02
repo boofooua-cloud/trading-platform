@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
 import Icon from '../../../src/components/Icon.vue'
+import AccountChips from '../components/AccountChips.vue'
 import AddWidget from '../components/AddWidget.vue'
 import FilterDialog from '../components/FilterDialog.vue'
 import JModal from '../components/JModal.vue'
@@ -10,11 +11,10 @@ import WidgetCard from '../components/WidgetCard.vue'
 import WidgetForm from '../components/WidgetForm.vue'
 import { useWidth } from '../components/useSize'
 import { dayStartMs, filterCount, type TradeFilter } from '../core/filters'
-import { EXCHANGES } from '../core/protocol'
 import { TEMPLATES, widgetTitle, type WidgetDef } from '../lib/catalog'
 import { plural, t } from '../lib/i18n'
 import { activeBoard, addBoard, addWidget, boards, duplicateBoard, exportBoard, importBoard, moveWidget, removeBoard, removeWidget } from '../store/boards'
-import { prefs, state, tzMin } from '../store/journal'
+import { prefs, tzMin } from '../store/journal'
 import { boardData, ui } from '../store/view'
 
 /**
@@ -158,14 +158,6 @@ async function copyShare() {
   }
 }
 
-function toggleAccount(id: string) {
-  const set = new Set(board.value.accounts.length ? board.value.accounts : state.accounts.map((a) => a.id))
-  if (set.has(id)) set.delete(id)
-  else set.add(id)
-  board.value.accounts = set.size === state.accounts.length || !set.size ? [] : [...set]
-}
-const accountOn = (id: string) => !board.value.accounts.length || board.value.accounts.includes(id)
-
 // ---------- переходы в список сделок ----------
 
 function openDay(day: number) {
@@ -210,11 +202,7 @@ function openFiltered(patch: Record<string, unknown>) {
         <Icon name="filter" :size="16" /> {{ filterN ? plural(filterN, ['условие', 'условия', 'условий'], ['filter', 'filters']) : t('Фильтры') }}
       </button>
 
-      <div v-if="state.accounts.length > 1" class="acct-chips" role="group" :aria-label="t('Счета')">
-        <button v-for="a in state.accounts" :key="a.id" class="achip" :class="{ on: accountOn(a.id) }" :aria-pressed="accountOn(a.id)" @click="toggleAccount(a.id)">
-          <i class="ex" :class="a.exchange" :title="EXCHANGES.find((x) => x.id === a.exchange)?.name" />{{ a.label }}
-        </button>
-      </div>
+      <AccountChips v-model="board.accounts" />
 
       <span class="grow" />
       <span class="muted bd-total" data-test="board-total">{{ plural(data.trades.length, ['сделка', 'сделки', 'сделок'], ['trade', 'trades']) }}</span>

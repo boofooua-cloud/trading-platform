@@ -15,6 +15,8 @@ import { addWatch, activeList, localizeDefaultLists } from './stores/watchlist'
 import { localizeDefaultChecklist } from './stores/checklist'
 import { clipboard, redo, selection, undo } from './stores/drawings'
 import { stepSymbol } from './stores/screener'
+import { addTestsFromText, journalActive, openJournalLink } from './stores/journalDay'
+import { sim, stepBars, togglePlay } from './stores/sim'
 import { scheduleDonatePulse } from './lib/donate'
 import { i18n, t } from './lib/i18n'
 import { chartAt } from './chart/registry'
@@ -160,6 +162,14 @@ function onAlt(e: KeyboardEvent): boolean {
     if (app.tool === 'measure') app.tool = 'cursor'
     else if (!chart?.draw.clearMeasure()) app.tool = 'measure'
   }
+  // журнал по дням; в симуляторе — пуск и пауза
+  else if (e.code === 'KeyX') {
+    if (sim.on) togglePlay()
+    else showPanel('journal')
+  } else if (e.code === 'KeyN') {
+    if (!sim.on) return false
+    stepBars(1)
+  }
   else if (e.code === 'KeyW') addToWatchlist()
   else if (e.code === 'KeyK') togglePanel('checklist')
   else if (e.code === 'KeyD') app.dashboardOpen = true
@@ -303,6 +313,12 @@ function onPaste(e: ClipboardEvent) {
     if (chartAt(activeIndex.value)?.draw.paste()) e.preventDefault()
     return
   }
+  // открыт журнал по дням — строки «дата монета направление уровень» становятся записями журнала тестов
+  if (journalActive.value && addTestsFromText(text)) {
+    learn('tests-paste')
+    e.preventDefault()
+    return
+  }
   // сделка (ТВХ / SL / TP), строка сетапа или несколько строк сетапов
   if (applyPastedText(text)) e.preventDefault()
   else if (text.trim()) {
@@ -382,6 +398,15 @@ function openFromUrl() {
     if (pack) applyShare(pack)
     else toast(t('Ссылка повреждена: не удалось прочитать, чем поделились'), 'error')
     history.replaceState(null, '', new URL('./', location.href).pathname)
+    return
+  }
+  // ссылка из журнала сделок на запись или сделку: открываем её день и рисуем её на графике
+  const j = new URLSearchParams(location.search).get('j')
+  if (j) {
+    history.replaceState(null, '', new URL('./', location.href).pathname)
+    void openJournalLink(j).then((ok) => {
+      if (!ok) toast(t('Не нашёл эту запись журнала: возможно, её удалили'), 'error')
+    })
     return
   }
   const text = setupTextFromUrl()

@@ -5,21 +5,25 @@ import { load, save } from '../../src/lib/storage'
 import { onWake } from '../../src/lib/wake'
 import SyncDialog from './components/SyncDialog.vue'
 import TipCard from './components/TipCard.vue'
+import AccountChips from './components/AccountChips.vue'
+import Popover from './components/Popover.vue'
 import TradeDrawer from './components/TradeDrawer.vue'
-import { i18n, t } from './lib/i18n'
+import { i18n, plural, t } from './lib/i18n'
 import { boards, initBoards } from './store/boards'
 import { startBridgeConfig } from './store/bridgeConfig'
 import { initExtras } from './store/extras'
 import { pollCollector, refreshServer, startCollector } from './store/collector'
 import { init, pollNow, prefs, setDemo, refresh, state } from './store/journal'
 import { cloud, startSync } from './store/sync'
+import { startTests } from './store/testbooks'
 import { startTips, tips, toggleTips } from './store/tips'
-import { tvxHome, ui, type Tab } from './store/view'
+import { accountOf, shownAccounts, tvxHome, ui, type Tab } from './store/view'
 import Accounts from './views/Accounts.vue'
 import Board from './views/Board.vue'
 import Journal from './views/Journal.vue'
 import Notes from './views/Notes.vue'
 import Risk from './views/Risk.vue'
+import Tests from './views/Tests.vue'
 import Trades from './views/Trades.vue'
 
 const TABS: { id: Tab; label: () => string; icon: string }[] = [
@@ -27,11 +31,12 @@ const TABS: { id: Tab; label: () => string; icon: string }[] = [
   { id: 'trades', label: () => t('Сделки'), icon: 'list' },
   { id: 'journal', label: () => t('Журнал'), icon: 'columns' },
   { id: 'risk', label: () => t('Риск'), icon: 'gauge' },
+  { id: 'tests', label: () => t('Тесты'), icon: 'flask' },
   { id: 'notes', label: () => t('Заметки'), icon: 'note' },
   { id: 'accounts', label: () => t('Счета'), icon: 'lock' },
 ]
-/** в нижней панели телефона — пять разделов; «Счета» там открываются значком в шапке */
-const PHONE_TABS = TABS.filter((x) => x.id !== 'accounts')
+/** в нижней панели телефона — пять разделов; «Счета» и «Тесты» там открываются значками в шапке */
+const PHONE_TABS = TABS.filter((x) => x.id !== 'accounts' && x.id !== 'tests')
 
 // ---------- тема: по умолчанию как в tvx, переключается отдельно ----------
 
@@ -90,6 +95,7 @@ onMounted(async () => {
   window.addEventListener('hashchange', fromHash)
   // доски и настройки поднимаются до синхронизации: она сразу сверяет их с другими устройствами
   await Promise.all([init(), initBoards(), initExtras()])
+  startTests()
   startSync()
   startBridgeConfig()
   void startCollector()
@@ -105,7 +111,19 @@ onMounted(async () => {
 
 const empty = computed(() => state.ready && !state.accounts.length)
 /** разделы, которым нужны сделки: без счетов вместо них — приветствие */
-const dataTab = computed(() => ui.tab !== 'accounts' && ui.tab !== 'notes')
+const dataTab = computed(() => ui.tab !== 'accounts' && ui.tab !== 'notes' && ui.tab !== 'tests')
+
+// ---------- с чем работаем: счета и журналы тестов ----------
+
+/** Подпись кнопки выбора: название единственного источника либо их число */
+const sourceLabel = computed(() => {
+  const ids = shownAccounts.value
+  if (ids.length === 1) return accountOf(ids[0])?.label ?? ''
+  const tests = ids.filter((id) => accountOf(id)?.test).length
+  const real = ids.length - tests
+  return [real ? plural(real, ['счёт', 'счёта', 'счетов'], ['account', 'accounts']) : '', tests ? plural(tests, ['тест', 'теста', 'тестов'], ['test', 'tests']) : ''].filter(Boolean).join(' + ')
+})
+const onlyTests = computed(() => shownAccounts.value.length > 0 && shownAccounts.value.every((id) => accountOf(id)?.test))
 const loaded = computed(() => state.ready && boards.loaded)
 </script>
 
@@ -123,9 +141,22 @@ const loaded = computed(() => state.ready && boards.loaded)
         </button>
       </nav>
       <span class="grow" />
+      <Popover v-if="state.accounts.length > 1 && dataTab" align="right">
+        <template #button="{ toggle }">
+          <button class="btn src-btn" :class="{ test: onlyTests }" data-test="sources" :title="t('С чем работаем: счета и журналы тестов')" @click="toggle">
+            <Icon :name="onlyTests ? 'flask' : 'layers'" :size="16" /><span>{{ sourceLabel }}</span><Icon name="chevron" :size="14" />
+          </button>
+        </template>
+        <div class="src-pop">
+          <div class="cap">{{ t('С чем работаем') }}</div>
+          <AccountChips />
+          <p class="muted">{{ t('Выбор действует на сводку, сделки, журнал и риск. Тесты в общий итог сами не подмешиваются — отметьте их здесь.') }}</p>
+        </div>
+      </Popover>
       <button v-if="canRefresh" class="btn" :disabled="busy" :title="t('Обновить с бирж')" :aria-label="t('Обновить с бирж')" @click="refreshAll()">
         <Icon name="refresh" :size="18" :class="{ spin: busy }" />
       </button>
+      <button class="btn only-phone" :class="{ on: ui.tab === 'tests' }" :title="t('Тесты')" :aria-label="t('Тесты')" @click="ui.tab = 'tests'"><Icon name="flask" :size="18" /></button>
       <button class="btn only-phone" :class="{ on: ui.tab === 'accounts' }" :title="t('Счета')" :aria-label="t('Счета')" @click="ui.tab = 'accounts'">
         <Icon name="lock" :size="18" /><i v-if="failed" class="dot-warn" />
       </button>
@@ -165,6 +196,7 @@ const loaded = computed(() => state.ready && boards.loaded)
           <Trades v-else-if="ui.tab === 'trades'" />
           <Journal v-else-if="ui.tab === 'journal'" />
           <Risk v-else-if="ui.tab === 'risk'" />
+          <Tests v-else-if="ui.tab === 'tests'" />
           <Notes v-else-if="ui.tab === 'notes'" />
           <Accounts v-else />
         </template>
@@ -254,6 +286,37 @@ const loaded = computed(() => state.ready && boards.loaded)
 .only-phone {
   display: none;
   position: relative;
+}
+.src-btn {
+  gap: 6px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  max-width: 220px;
+}
+.src-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+.src-btn.test {
+  border-color: color-mix(in srgb, var(--warn) 60%, transparent);
+  color: var(--warn);
+}
+.src-pop {
+  width: min(360px, 86vw);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.src-pop .acct-chips {
+  flex-wrap: wrap;
+}
+.src-pop p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
 }
 .lang {
   font-size: 12px;

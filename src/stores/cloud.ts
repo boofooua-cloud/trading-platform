@@ -9,6 +9,7 @@ import { alerts, importAlerts } from './alerts'
 import { checklist, exportChecklist, importChecklist } from './checklist'
 import { settings as screener, exportScreener, importScreener } from './screener'
 import { drawings, drawDefaults, importDrawings, importDrawDefaults } from './drawings'
+import { entryMonths, exportBooks, exportMonth, importBooks, importMonth, tests } from './tests'
 
 /**
  * Синхронизация устройств в реальном времени без своего сервера.
@@ -57,11 +58,19 @@ const STATIC: Record<string, Doc> = {
   settings: { get: exportSettings, set: importSettings },
   screener: { get: exportScreener, set: importScreener },
   drawDefaults: { get: () => drawDefaults, set: importDrawDefaults },
+  tests: { get: exportBooks, set: importBooks },
 }
 /** рисунки монеты — отдельный документ: правка одной монеты не затирает другую */
 const DRAW = 'd:'
+/** записи журналов тестов — по документу на месяц */
+const TESTS = 'te:'
 const docFor = (id: string): Doc | null =>
-  STATIC[id] ?? (id.startsWith(DRAW) ? { get: () => drawings[id.slice(DRAW.length)] ?? [], set: (v) => importDrawings(id.slice(DRAW.length), v) } : null)
+  STATIC[id] ??
+  (id.startsWith(DRAW)
+    ? { get: () => drawings[id.slice(DRAW.length)] ?? [], set: (v) => importDrawings(id.slice(DRAW.length), v) }
+    : id.startsWith(TESTS)
+      ? { get: () => exportMonth(id.slice(TESTS.length)), set: (v) => importMonth(id.slice(TESTS.length), v) }
+      : null)
 
 /** время последнего изменения документа на этом устройстве */
 const meta: Record<string, number> = load<Record<string, number>>('cloudMeta', {})
@@ -76,8 +85,15 @@ const saveMeta = () => {
 /** содержимое документов, уже учтённое синхронизацией (чтобы отличать свои новые правки) */
 const known = new Map<string, string>()
 const json = (id: string) => JSON.stringify(docFor(id)?.get() ?? null)
-const docIds = () => [...new Set([...Object.keys(STATIC), ...Object.keys(drawings).map((k) => DRAW + k), ...Object.keys(meta).filter((k) => k.startsWith(DRAW))])]
-const isEmpty = (id: string, text: string) => id.startsWith(DRAW) && text === '[]'
+const docIds = () => [
+  ...new Set([
+    ...Object.keys(STATIC),
+    ...Object.keys(drawings).map((k) => DRAW + k),
+    ...entryMonths().map((m) => TESTS + m),
+    ...Object.keys(meta).filter((k) => k.startsWith(DRAW) || k.startsWith(TESTS)),
+  ]),
+]
+const isEmpty = (id: string, text: string) => (id.startsWith(DRAW) || id.startsWith(TESTS)) && text === '[]'
 
 // ---------- связь ----------
 
@@ -343,7 +359,7 @@ async function start() {
   // если ни один ретранслятор не ответил «конец истории», всё равно начинаем работать
   scheduleSettle(6000)
   stopWatch = watch(
-    [() => lists.all, () => lists.marks, () => lists.activeId, alerts, () => checklist.blocks, () => checklist.selections, drawings, drawDefaults, screener, () => exportSettings()],
+    [() => lists.all, () => lists.marks, () => lists.activeId, alerts, () => checklist.blocks, () => checklist.selections, drawings, drawDefaults, screener, () => exportSettings(), tests],
     () => {
       clearTimeout(scanTimer)
       scanTimer = window.setTimeout(scan, 250)

@@ -5,6 +5,9 @@ import { app, toast } from '../stores/app'
 import { activeList } from '../stores/watchlist'
 import { applyPastedText, recognize } from '../chart/setup'
 import { formatSetup } from '../lib/setup'
+import { parseTestText } from '../lib/tests'
+import { addTestsFromText } from '../stores/journalDay'
+import { defaultBook } from '../stores/tests'
 import { plural, t } from '../lib/i18n'
 
 // Вставка текстом: то же, что Ctrl+V на графике, но кнопкой — на телефоне клавиатуры с Ctrl нет.
@@ -27,6 +30,11 @@ async function fromClipboard() {
   } catch {
     toast(t('Браузер не дал прочитать буфер — вставьте текст в поле вручную'), 'error')
   }
+}
+/** строки вида «29.11.2026 #SSVUSDT Short 2,493» годятся в журнал тестов */
+const testLines = computed(() => parseTestText(text.value).list.length)
+function toTests() {
+  if (addTestsFromText(text.value)) close()
 }
 function close() {
   app.tradeTextOpen = false
@@ -59,6 +67,9 @@ function apply() {
       <div class="tt-actions">
         <button v-if="canRead" type="button" class="btn" @click="fromClipboard">{{ t('Из буфера') }}</button>
         <span class="grow" />
+        <button v-if="testLines" type="button" class="btn" data-test="to-tests" :title="t('Записать строки в журнал тестов «{name}»: каждая — запись своего дня', { name: defaultBook?.name ?? t('Тесты') })" @click="toTests">
+          {{ t('В журнал тестов: {n}', { n: testLines }) }}
+        </button>
         <button class="btn primary" type="submit" :disabled="!rec">{{ t('Применить') }}</button>
       </div>
     </form>

@@ -13,6 +13,7 @@ const TAB_NAMES: Record<Tab, () => string> = {
   trades: () => t('Сделки'),
   journal: () => t('Журнал'),
   risk: () => t('Риск'),
+  tests: () => t('Тесты'),
   notes: () => t('Заметки'),
   accounts: () => t('Счета'),
 }

@@ -8,7 +8,7 @@ import { t } from '../lib/i18n'
 
 // Телефон: полоса под графиком листает монеты того списка, из которого открыли график.
 // Слева и справа — соседние монеты (нажатие или смахивание по полосе), посередине — список и место в нём.
-const title = computed(() => (stepSource.value === 'screener' ? t('Отбор') : (listsOf(activePane.value.symbol)[0]?.name ?? t('Списки'))))
+const title = computed(() => (stepSource.value === 'journal' ? t('Журнал') : stepSource.value === 'screener' ? t('Отбор') : (listsOf(activePane.value.symbol)[0]?.name ?? t('Списки'))))
 const place = computed(() =>
   stepInfo.value.index >= 0
     ? t('{n} из {count}', { n: stepInfo.value.index + 1, count: stepInfo.value.count })
