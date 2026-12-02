@@ -15,7 +15,11 @@ import (
 )
 
 // Notifier отправляет сообщение в чат Telegram (через очередь с ограничением скорости).
-type Notifier interface{ Send(chat int64, text string) }
+type Notifier interface {
+	Send(chat int64, text string)
+	// SendRich — сообщение с кнопками
+	SendRich(chat int64, m Msg)
+}
 
 // Subscriber получает полный список монет, по которым нужны цены, для каждого рынка.
 type Subscriber interface {
@@ -40,6 +44,9 @@ const (
 	devicesInChat = 10
 	userIdle      = 180 * 24 * time.Hour // устройство без оповещений, не заходившее полгода, забываем
 	bareIdle      = 24 * time.Hour       // устройство без каналов (не включили пуши) удаляем через сутки
+	offerAfter    = 24 * time.Hour       // пробный срок предлагаем не раньше чем через сутки после подключения
+	offerEvery    = 180 * 24 * time.Hour // и не чаще раза в полгода
+	thanksAfter   = 30 * 24 * time.Hour  // «спасибо» бесплатным пользователям — не раньше чем через месяц после подключения
 )
 
 // Engine владеет всем состоянием и работает в одной горутине: без блокировок и гонок.
@@ -53,6 +60,12 @@ type Engine struct {
 	subs   Subscriber
 	valid  Validator
 	now    func() time.Time
+	// Thanks — ежемесячное «спасибо» с предложением поддержать проект (nil — не писать);
+	// Paying — чат платит за подписку: таким не напоминаем
+	Thanks func(lang string) Msg
+	// Offer — предложение чату (пробный срок сбора сделок для журнала); ok == false — предлагать нечего
+	Offer  func(chat int64, lang string) (Msg, bool)
+	Paying func(chat int64) bool
 
 	users   map[string]*User
 	byChat  map[int64]map[string]*User
@@ -72,6 +85,8 @@ type pending struct {
 	key  string
 	lang string
 	exp  int64
+	// journal — подключение начато из журнала сделок: ответ бота другой
+	journal bool
 }
 
 func NewEngine(cfg Config, store *Store, users map[string]*User, n Notifier, s Subscriber, v Validator) *Engine {
@@ -174,6 +189,8 @@ func (e *Engine) cleanup() {
 			delete(e.pending, code)
 		}
 	}
+	e.thank()
+	e.offer()
 	for _, u := range e.users {
 		e.pruneFired(u)
 		bare := u.Chat == 0 && u.Push == nil
@@ -295,7 +312,7 @@ func (e *Engine) NewDevice(l string) (string, error) {
 
 // NewLink — код для ссылки t.me/<бот>?start=<код>. С ключом устройства (key) код привязывает к Telegram
 // это устройство; без него создаётся новый ключ (token), который заработает после Start в боте.
-func (e *Engine) NewLink(l, key string) (token, code string, err error) {
+func (e *Engine) NewLink(l, key string, journal bool) (token, code string, err error) {
 	if len(e.pending) >= maxPending {
 		e.cleanup()
 		if len(e.pending) >= maxPending {
@@ -313,16 +330,13 @@ func (e *Engine) NewLink(l, key string) (token, code string, err error) {
 		key = HashToken(token)
 	}
 	code = newSecret(18)
-	e.pending[code] = &pending{key: key, lang: lang(l), exp: e.ms() + linkTTL.Milliseconds()}
+	e.pending[code] = &pending{key: key, lang: lang(l), exp: e.ms() + linkTTL.Milliseconds(), journal: journal}
 	return token, code, nil
 }
 
 // Start — пользователь нажал Start в боте (с кодом из ссылки или без него). Возвращает ответ бота.
 func (e *Engine) Start(chat int64, code, tgLang string) string {
 	if code == "" {
-		if len(e.byChat[chat]) > 0 {
-			return tr(e.chatLang(chat, tgLang), "help")
-		}
 		return tr(tgLang, "hello")
 	}
 	p := e.pending[code]
@@ -330,16 +344,104 @@ func (e *Engine) Start(chat int64, code, tgLang string) string {
 	if p == nil || p.exp < e.ms() {
 		return tr(tgLang, "link_bad")
 	}
+	text := "linked"
+	if p.journal {
+		text = "linked_journal"
+	}
 	if u := e.users[p.key]; u != nil {
 		e.attachChat(u, chat)
-		return tr(u.Lang, "linked")
+		return tr(u.Lang, text)
 	}
 	if len(e.users) >= e.cfg.MaxUsers {
 		return tr(p.lang, "full")
 	}
 	u := e.newUser(p.key, p.lang, 0)
 	e.attachChat(u, chat)
-	return tr(u.Lang, "linked")
+	return tr(u.Lang, text)
+}
+
+// thankAt — когда в этом месяце написать чату «спасибо»: случайный для чата день с 10-го по 15-е
+// и случайный дневной час (UTC). Для одного чата и месяца ответ всегда один и тот же, у разных
+// чатов — разный: сообщения не уходят всем разом.
+func thankAt(chat int64, now time.Time) time.Time {
+	y, m, _ := now.UTC().Date()
+	h := sha256.Sum256([]byte(fmt.Sprintf("thanks|%d|%d|%d", chat, y, m)))
+	return time.Date(y, m, 10+int(h[0])%6, 8+int(h[1])%10, int(h[2])%60, 0, 0, time.UTC)
+}
+
+// thank — раз в месяц, в случайный день с 10-го по 15-е, благодарит тех, кто пользуется уведомлениями
+// бесплатно, и предлагает поддержать проект. Только живым чатам (терминал заходил за последний месяц),
+// не раньше чем через месяц после подключения, и не тем, кто платит за подписку.
+func (e *Engine) thank() {
+	if e.Thanks == nil {
+		return
+	}
+	now := e.now().UTC()
+	if now.Day() < 10 || now.Day() > 15 {
+		return
+	}
+	ms, month := now.UnixMilli(), thanksAfter.Milliseconds()
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	for chat, devices := range e.byChat {
+		var last, seen int64
+		first, l := ms, ""
+		for _, u := range devices {
+			last, seen, first = max(last, u.Thanked), max(seen, u.Seen), min(first, u.Created)
+			l = u.Lang
+		}
+		// в этом месяце уже писали; подключён недавно; давно не заходил; его час ещё не настал; платит
+		if last >= monthStart || ms-first < month || ms-seen > month || now.Before(thankAt(chat, now)) || (e.Paying != nil && e.Paying(chat)) {
+			continue
+		}
+		for _, u := range devices {
+			u.Thanked = ms
+			e.dirty[u.Key] = true
+		}
+		e.notify.SendRich(chat, e.Thanks(l))
+	}
+}
+
+// offer предлагает в Telegram пробный срок сбора сделок тем, кто подключён к боту и не подписан:
+// не чаще раза в полгода на чат, не раньше чем через сутки после подключения и только днём (UTC).
+// Кому предлагать, решает Offer — он знает о подписках.
+func (e *Engine) offer() {
+	if e.Offer == nil {
+		return
+	}
+	now := e.now().UTC()
+	if now.Hour() < 8 || now.Hour() >= 18 {
+		return
+	}
+	ms := now.UnixMilli()
+	for chat, devices := range e.byChat {
+		var last int64
+		first, l := ms, ""
+		for _, u := range devices {
+			last, first = max(last, u.Offered), min(first, u.Created)
+			l = u.Lang
+		}
+		if ms-first < offerAfter.Milliseconds() || (last > 0 && ms-last < offerEvery.Milliseconds()) {
+			continue
+		}
+		m, ok := e.Offer(chat, l)
+		if !ok {
+			continue
+		}
+		for _, u := range devices {
+			u.Offered = ms
+			e.dirty[u.Key] = true
+		}
+		e.notify.SendRich(chat, m)
+	}
+}
+
+// SetLang меняет язык сообщений чата (выбран в боте). false — у чата нет устройств.
+func (e *Engine) SetLang(chat int64, l string) bool {
+	for _, u := range e.byChat[chat] {
+		u.Lang = lang(l)
+		e.dirty[u.Key] = true
+	}
+	return len(e.byChat[chat]) > 0
 }
 
 func (e *Engine) chatLang(chat int64, def string) string {

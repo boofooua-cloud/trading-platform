@@ -68,11 +68,16 @@ func TestCommand(t *testing.T) {
 			t.Errorf("%q → %q %q", in, cmd, arg)
 		}
 	}
-	if got := joinMsgs([]string{"a", "b"}); len(got) != 1 || got[0] != "a\n\nb" {
-		t.Errorf("склейка: %q", got)
+	if got := joinMsgs([]Msg{{Text: "a"}, {Text: "b"}}); len(got) != 1 || got[0].Text != "a\n\nb" {
+		t.Errorf("склейка: %+v", got)
 	}
 	long := strings.Repeat("x", 3000)
-	if got := joinMsgs([]string{long, long}); len(got) != 2 {
+	if got := joinMsgs([]Msg{{Text: long}, {Text: long}}); len(got) != 2 {
 		t.Errorf("длинные — отдельными сообщениями: %d", len(got))
+	}
+	// сообщение с кнопками не склеивается с соседями и не теряет кнопки
+	rich := Msg{Text: "b", Rows: [][]Button{{{Text: "ok", Data: "/menu"}}}}
+	if got := joinMsgs([]Msg{{Text: "a"}, rich, {Text: "c"}, {Text: "d"}}); len(got) != 3 || len(got[1].Rows) != 1 || got[2].Text != "c\n\nd" {
+		t.Errorf("сообщение с кнопками: %+v", got)
 	}
 }
