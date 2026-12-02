@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cleanServerUrl, firedToMark, outgoing, RECENT_MS } from '../src/lib/telegram'
+import { cleanServerUrl, firedToMark, outgoing, RECENT_MS } from '../src/lib/notify'
 import type { PriceAlert } from '../src/stores/alerts'
 
 const NOW = 1_800_000_000_000
@@ -14,7 +14,7 @@ const alert = (over: Partial<PriceAlert> = {}): PriceAlert => ({
   ...over,
 })
 
-describe('уведомления в Telegram: обмен с сервером', () => {
+describe('уведомления: обмен с сервером', () => {
   it('отправляются ожидающие и недавно сработавшие, давние — нет', () => {
     const list = [
       alert(),
@@ -51,5 +51,16 @@ describe('уведомления в Telegram: обмен с сервером', (
     expect(cleanServerUrl('http://localhost:8080')).toBe('http://localhost:8080')
     expect(cleanServerUrl('не адрес')).toBe('')
     expect(cleanServerUrl('')).toBe('')
+  })
+})
+
+describe('уведомления: ключ VAPID', () => {
+  it('base64url → байты и сравнение с ключом подписки', async () => {
+    const { b64ToBytes, sameKey } = await import('../src/lib/notify')
+    const k = b64ToBytes('BAEC_-8')
+    expect([...k]).toEqual([4, 1, 2, 255, 239])
+    expect(sameKey(k.buffer, k)).toBe(true)
+    expect(sameKey(new Uint8Array([4, 1]).buffer, k)).toBe(false)
+    expect(sameKey(null, k)).toBe(false)
   })
 })

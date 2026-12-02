@@ -1,10 +1,14 @@
-// Сквозная проверка уведомлений в Telegram: сервер уведомлений (server/alerts) + учебный Telegram + терминал в Chromium.
+// Сквозная проверка уведомлений при закрытом терминале: сервер уведомлений (server/alerts) + учебный Telegram
+// + терминал в Chromium.
 //   node scripts/e2e-telegram.mjs [--shots папка]
 // Биржи из облачной сессии недоступны, поэтому срабатывание по цене здесь не проверяется — его покрывают
 // тесты сервера (go test). Проверяется подключение через бота, передача оповещений и отключение.
+// Пуши: Chromium без ключей Google обычно не может подписаться в пуш-службе — тогда проверяется, что терминал
+// честно показывает ошибку; доставку пушей проверяет go test (шифрование по RFC 8291, подпись VAPID).
 import { createServer } from 'node:http'
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { generateKeyPairSync } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,6 +21,7 @@ const shots = shotsArg > 0 ? process.argv[shotsArg + 1] : ''
 const work = mkdtempSync(join(tmpdir(), 'tvx-tg-'))
 const procs = []
 let failed = 0
+let serverLog = ''
 const check = (ok, what) => {
   console.log(`${ok ? '✓' : '✗'} ${what}`)
   if (!ok) failed++
@@ -86,7 +91,7 @@ try {
     stdio: ['ignore', 'ignore', 'pipe'],
   })
   procs.push(server)
-  let serverLog = ''
+  serverLog = ''
   server.stderr.on('data', (d) => (serverLog += d))
   const stats = async () => (await (await fetch(api + '/healthz')).json()).stats
   await until(stats, 'сервер уведомлений')
@@ -101,8 +106,9 @@ try {
   const site = `http://localhost:${sitePort}/`
   await until(async () => (await fetch(site)).ok, 'vite')
 
-  const browser = await chromium.launch()
+  const browser = await chromium.launch({ channel: 'chromium' }) // полный Chromium: в упрощённом headless уведомления всегда запрещены
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 })
+  await ctx.grantPermissions(['notifications'], { origin: site.replace(/\/$/, '') })
   await ctx.addInitScript(() => {
     localStorage.setItem('tvx:onboarded', '1')
     localStorage.setItem('tvx:lang', 'ru')
@@ -111,9 +117,9 @@ try {
   page.on('pageerror', (e) => console.log('pageerror:', e.message))
   await page.goto(site)
   await page.click('button[title="Оповещения (Alt+A)"]')
-  await page.fill('#alert-price', '123456')
+  await page.fill('#alert-price', '99999999') // недостижимая цена: сервер может получать настоящие цены
   await page.click('.al-form button[type=submit]')
-  await page.getByText('Получать оповещения в Telegram').click()
+  await page.getByText('Получать оповещения в Telegram или пушами').click()
   const link = page.locator('a', { hasText: 'Подключить Telegram' })
   const href = await until(async () => (await link.getAttribute('href')) || null, 'ссылка на бота')
   check(href.startsWith('https://t.me/tvx_test_bot?start='), 'ссылка ведёт на бота с кодом')
@@ -127,7 +133,7 @@ try {
   check(true, 'оповещение передано серверу')
   if (shots) await page.screenshot({ path: join(shots, 'tg-connected.png') })
 
-  await page.getByRole('button', { name: 'Тестовое сообщение' }).click()
+  await page.getByRole('button', { name: 'Проверить: прислать уведомление' }).click()
   await until(async () => sent.some((m) => m.text.includes('Проверка')), 'тестовое сообщение')
   check(true, 'тестовое сообщение пришло')
   await page.keyboard.press('Escape')
@@ -151,17 +157,69 @@ try {
   // /stop в боте — терминал узнаёт об отключении при следующей отправке
   say('/stop')
   await until(async () => (await stats()).devices === 0, '/stop')
-  await page.fill('#alert-price', '1000')
+  await page.fill('#alert-price', '99999998')
   await page.click('.al-form button[type=submit]')
-  await until(async () => (await page.getByText('Получать оповещения в Telegram').count()) === 1, 'терминал заметил отключение', 10000)
+  await until(async () => (await page.getByText('Получать оповещения в Telegram или пушами').count()) === 1, 'терминал заметил отключение', 10000)
   check(true, 'после /stop терминал показывает, что Telegram не подключён')
 
+  // пуши: попытка включить в Chromium
+  await page.getByText('Получать оповещения в Telegram или пушами').click()
+  await page.getByRole('button', { name: 'Включить пуш-уведомления' }).click()
+  const pushResult = await until(
+    async () =>
+      (await page.getByText('Включены', { exact: true }).count())
+        ? 'on'
+        : (await page.getByText('Браузер не смог включить пуш-уведомления').count())
+          ? 'failed'
+          : null,
+    'результат включения пушей',
+    20000,
+  )
+  if (pushResult === 'on') {
+    check((await stats()).push === 1, 'пуши включены: подписка на сервере')
+    await page.getByRole('button', { name: 'Проверить: прислать уведомление' }).click()
+  } else {
+    console.log('… пуш-служба недоступна из Chromium в контейнере — терминал показал понятную ошибку')
+    await until(async () => (await stats()).devices === 0, 'удаление пустого устройства')
+    check(true, 'устройство без каналов не остаётся на сервере')
+  }
+  // подменяем подписку браузера (как будто пуш-служба ответила) и проверяем путь включения целиком
+  const { publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+  const p256dh = publicKey.export({ format: 'jwk' })
+  const raw = Buffer.concat([Buffer.from([4]), Buffer.from(p256dh.x, 'base64url'), Buffer.from(p256dh.y, 'base64url')]).toString('base64url')
+  await page.evaluate((key) => {
+    let sub = null
+    const make = (opts) => ({
+      endpoint: 'https://fcm.googleapis.com/fcm/send/e2e-test',
+      options: { applicationServerKey: opts.applicationServerKey.buffer ?? opts.applicationServerKey },
+      toJSON: () => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/e2e-test', expirationTime: null, keys: { p256dh: key, auth: 'MDEyMzQ1Njc4OWFiY2RlZg' } }),
+      unsubscribe: async () => ((sub = null), true),
+    })
+    PushManager.prototype.subscribe = async (opts) => (sub = make(opts))
+    PushManager.prototype.getSubscription = async () => sub
+  }, raw)
+  if (pushResult !== 'on') {
+    await page.getByRole('button', { name: 'Включить пуш-уведомления' }).click()
+    await until(async () => (await page.getByText('Включены', { exact: true }).count()) > 0, 'пуши включены')
+  }
+  await until(async () => (await stats()).push === 1, 'подписка на сервере')
+  check(true, 'пуши включены: сервер принял подписку')
+  if (shots) await page.screenshot({ path: join(shots, 'notify-push.png') })
+  await page.keyboard.press('Escape')
+  check((await page.getByText('Пуш-уведомления: включены').count()) === 1, 'в панели видно, что пуши включены')
+  await until(async () => (await stats()).alerts === 1, 'оповещение на сервере при включённых пушах')
+  check(true, 'с пушами оповещения отслеживаются без Telegram')
+  await page.getByText('Пуш-уведомления: включены').click()
+  await page.getByRole('button', { name: 'Выключить' }).click()
+  await until(async () => (await stats()).devices === 0, 'выключение пушей')
+  check(true, 'выключили пуши — устройство удалено с сервера')
+
   await browser.close()
-  if (failed) console.log(serverLog.split('\n').slice(-20).join('\n'))
 } catch (e) {
   failed++
   console.log('✗', e.message)
 } finally {
+  if (failed) console.log(serverLog.split('\n').filter((l) => !/список монет|связь потеряна|^\s|^[{}]/.test(l)).slice(-20).join('\n'))
   for (const p of procs) p.kill()
   tg.close()
   rmSync(work, { recursive: true, force: true })

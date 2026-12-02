@@ -2,7 +2,7 @@ import { createApp } from 'vue'
 import App from './App.vue'
 import './styles/base.css'
 import './stores/alerts'
-import './stores/telegram'
+import './stores/notify'
 
 createApp(App).mount('#app')
 

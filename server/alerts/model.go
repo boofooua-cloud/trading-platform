@@ -77,8 +77,10 @@ func (f Fired) sameVersion(price float64, dir string, armed int64) bool {
 
 // User — одно подключённое устройство (у каждого свой ключ). Устройств у одного чата может быть несколько.
 type User struct {
-	Key     string            `json:"key"` // sha256 ключа доступа, сам ключ не хранится
-	Chat    int64             `json:"chat"`
+	Key  string `json:"key"`  // sha256 ключа доступа, сам ключ не хранится
+	Chat int64  `json:"chat"` // 0 — Telegram не подключён
+	// Push — пуш-подписка браузера этого устройства
+	Push    *PushSub          `json:"push,omitempty"`
 	Lang    string            `json:"lang"`
 	Created int64             `json:"created"`
 	Seen    int64             `json:"seen"`

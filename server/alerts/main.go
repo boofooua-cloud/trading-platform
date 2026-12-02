@@ -7,10 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -19,11 +21,17 @@ func logf(format string, args ...any) { log.Printf(format, args...) }
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
-		// для HEALTHCHECK в Docker: в образе нет curl
-		res, err := http.Get("http://127.0.0.1" + env("LISTEN", ":8080") + "/healthz")
+		// для HEALTHCHECK в Docker (в образе нет curl); печатает счётчики:
+		//   docker compose exec alerts /alerts healthcheck
+		addr := env("LISTEN", ":8080")
+		if strings.HasPrefix(addr, ":") {
+			addr = "127.0.0.1" + addr
+		}
+		res, err := http.Get("http://" + addr + "/healthz")
 		if err != nil || res.StatusCode != 200 {
 			os.Exit(1)
 		}
+		_, _ = io.Copy(os.Stdout, res.Body)
 		return
 	}
 	if err := run(); err != nil {
@@ -64,6 +72,17 @@ func run() error {
 	}
 	bot.blocked = func(chat int64) { go engine.Do(func() { engine.Stop(chat, "") }) }
 
+	var v *vapid
+	if cfg.Push {
+		if v, err = loadVAPID(cfg.DataDir, cfg.VapidKey, cfg.VapidSubject); err != nil {
+			return fmt.Errorf("ключ VAPID: %w", err)
+		}
+		pusher := NewPusher(v)
+		pusher.gone = func(key, endpoint string) { engine.Do(func() { engine.PushGone(key, endpoint) }) }
+		engine.Pusher = pusher
+		go pusher.Run(ctx, 4)
+	}
+
 	go engine.Run(ctx)
 	for _, f := range feeds {
 		go f.Run(ctx)
@@ -89,7 +108,7 @@ func run() error {
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           NewAPI(cfg, engine, bot.Username).Handler(),
+		Handler:           NewAPI(cfg, engine, bot.Username, v).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       20 * time.Second,
 		WriteTimeout:      20 * time.Second,
@@ -104,7 +123,7 @@ func run() error {
 	}()
 	var n int
 	engine.Do(func() { n = len(engine.users) })
-	logf("запущен: @%s, %s, устройств %d", bot.Username, cfg.Listen, n)
+	logf("запущен: @%s, %s, устройств %d, пуши: %v", bot.Username, cfg.Listen, n, v != nil)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

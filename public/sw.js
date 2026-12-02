@@ -75,6 +75,25 @@ self.addEventListener('fetch', (event) => {
   )
 })
 
+// Пуш с сервера уведомлений (server/alerts): оповещение сработало, а терминал закрыт.
+// Метка (tag) — id оповещения: если терминал открыт и сам показал уведомление, второе его заменит, а не повторит.
+self.addEventListener('push', (event) => {
+  let d = {}
+  try {
+    d = event.data ? event.data.json() : {}
+  } catch {
+    d = { body: event.data ? event.data.text() : '' }
+  }
+  event.waitUntil(
+    self.registration.showNotification(String(d.title || 'tvx'), {
+      body: String(d.body || ''),
+      tag: d.tag ? String(d.tag) : undefined,
+      icon: './icon-192.png',
+      badge: './icon-192.png',
+    }),
+  )
+})
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
   event.waitUntil(

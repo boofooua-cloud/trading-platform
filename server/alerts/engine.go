@@ -22,6 +22,11 @@ type Subscriber interface {
 	Want(v Venue, syms map[string]bool)
 }
 
+// PushSender отправляет пуш устройству (через очередь).
+type PushSender interface {
+	Push(key string, sub PushSub, msg pushPayload)
+}
+
 // Validator знает, какие монеты есть на бирже. Если список ещё не загружен — пропускает любые.
 type Validator interface{ Known(k SymKey) bool }
 
@@ -34,6 +39,7 @@ const (
 	maxPending    = 5000
 	devicesInChat = 10
 	userIdle      = 180 * 24 * time.Hour // устройство без оповещений, не заходившее полгода, забываем
+	bareIdle      = 24 * time.Hour       // устройство без каналов (не включили пуши) удаляем через сутки
 )
 
 // Engine владеет всем состоянием и работает в одной горутине: без блокировок и гонок.
@@ -42,6 +48,8 @@ type Engine struct {
 	cfg    Config
 	store  *Store
 	notify Notifier
+	// Pusher — пуш-уведомления браузера; nil — выключены
+	Pusher PushSender
 	subs   Subscriber
 	valid  Validator
 	now    func() time.Time
@@ -168,13 +176,17 @@ func (e *Engine) cleanup() {
 	}
 	for _, u := range e.users {
 		e.pruneFired(u)
-		if len(u.Alerts) == 0 && u.Seen+userIdle.Milliseconds() < now {
+		bare := u.Chat == 0 && u.Push == nil
+		if (len(u.Alerts) == 0 && u.Seen+userIdle.Milliseconds() < now) || (bare && u.Seen+bareIdle.Milliseconds() < now) {
 			e.removeUser(u)
 		}
 	}
 }
 
 // ---------- устройства ----------
+
+// Устройство (браузер с терминалом) получает свой ключ доступа и может иметь два канала:
+// чат Telegram и пуш-подписку браузера. Устройство без каналов оповещения не отслеживает.
 
 func newSecret(n int) string {
 	b := make([]byte, n)
@@ -191,10 +203,25 @@ func HashToken(token string) string {
 
 func (e *Engine) addUser(u *User) {
 	e.users[u.Key] = u
+	if u.Chat != 0 {
+		e.chatAdd(u)
+	}
+}
+
+func (e *Engine) chatAdd(u *User) {
 	if e.byChat[u.Chat] == nil {
 		e.byChat[u.Chat] = map[string]*User{}
 	}
 	e.byChat[u.Chat][u.Key] = u
+}
+
+func (e *Engine) chatRemove(u *User) {
+	if m := e.byChat[u.Chat]; m != nil {
+		delete(m, u.Key)
+		if len(m) == 0 {
+			delete(e.byChat, u.Chat)
+		}
+	}
 }
 
 func (e *Engine) removeUser(u *User) {
@@ -202,67 +229,116 @@ func (e *Engine) removeUser(u *User) {
 		e.unwatch(a)
 	}
 	delete(e.users, u.Key)
-	if m := e.byChat[u.Chat]; m != nil {
-		delete(m, u.Key)
-		if len(m) == 0 {
-			delete(e.byChat, u.Chat)
-		}
+	if u.Chat != 0 {
+		e.chatRemove(u)
 	}
 	delete(e.dirty, u.Key)
 	e.gone[u.Key] = true
 }
 
-var ErrFull = errors.New("full")
+// attachChat привязывает устройство к чату; у чата не больше devicesInChat устройств — самое давнее отвязывается.
+func (e *Engine) attachChat(u *User, chat int64) {
+	if u.Chat == chat {
+		return
+	}
+	if u.Chat != 0 {
+		e.chatRemove(u)
+	}
+	if m := e.byChat[chat]; len(m) >= devicesInChat {
+		var old *User
+		for _, x := range m {
+			if old == nil || x.Seen < old.Seen {
+				old = x
+			}
+		}
+		e.detachChat(old)
+	}
+	u.Chat = chat
+	e.chatAdd(u)
+	e.dirty[u.Key] = true
+}
 
-// NewLink создаёт ключ доступа и код для ссылки t.me/<бот>?start=<код>. Ключ начинает работать,
-// когда пользователь нажмёт Start в боте.
-func (e *Engine) NewLink(l string) (token, code string, err error) {
+// detachChat отвязывает Telegram; если у устройства не осталось каналов, оно удаляется.
+func (e *Engine) detachChat(u *User) {
+	if u.Chat != 0 {
+		e.chatRemove(u)
+		u.Chat = 0
+		e.dirty[u.Key] = true
+	}
+	if u.Push == nil {
+		e.removeUser(u)
+	}
+}
+
+var (
+	ErrFull    = errors.New("full")
+	ErrUnknown = errors.New("unknown")
+)
+
+func (e *Engine) newUser(key, l string, chat int64) *User {
+	now := e.ms()
+	u := &User{Key: key, Chat: chat, Lang: lang(l), Created: now, Seen: now, Alerts: map[string]*Alert{}, Fired: map[string]Fired{}}
+	e.addUser(u)
+	e.dirty[u.Key] = true
+	return u
+}
+
+// NewDevice — устройство без Telegram (для пуш-уведомлений). Ключ работает сразу.
+func (e *Engine) NewDevice(l string) (string, error) {
+	if len(e.users) >= e.cfg.MaxUsers {
+		return "", ErrFull
+	}
+	token := newSecret(32)
+	e.newUser(HashToken(token), l, 0)
+	return token, nil
+}
+
+// NewLink — код для ссылки t.me/<бот>?start=<код>. С ключом устройства (key) код привязывает к Telegram
+// это устройство; без него создаётся новый ключ (token), который заработает после Start в боте.
+func (e *Engine) NewLink(l, key string) (token, code string, err error) {
 	if len(e.pending) >= maxPending {
 		e.cleanup()
 		if len(e.pending) >= maxPending {
 			return "", "", ErrFull
 		}
 	}
-	token = newSecret(32)
+	if key != "" {
+		u := e.users[key]
+		if u == nil {
+			return "", "", ErrUnknown
+		}
+		l = u.Lang
+	} else {
+		token = newSecret(32)
+		key = HashToken(token)
+	}
 	code = newSecret(18)
-	e.pending[code] = &pending{key: HashToken(token), lang: lang(l), exp: e.ms() + linkTTL.Milliseconds()}
+	e.pending[code] = &pending{key: key, lang: lang(l), exp: e.ms() + linkTTL.Milliseconds()}
 	return token, code, nil
 }
 
 // Start — пользователь нажал Start в боте (с кодом из ссылки или без него). Возвращает ответ бота.
 func (e *Engine) Start(chat int64, code, tgLang string) string {
-	p := e.pending[code]
 	if code == "" {
 		if len(e.byChat[chat]) > 0 {
 			return tr(e.chatLang(chat, tgLang), "help")
 		}
 		return tr(tgLang, "hello")
 	}
+	p := e.pending[code]
+	delete(e.pending, code) // код одноразовый
 	if p == nil || p.exp < e.ms() {
-		delete(e.pending, code)
 		return tr(tgLang, "link_bad")
 	}
-	delete(e.pending, code)
 	if u := e.users[p.key]; u != nil {
+		e.attachChat(u, chat)
 		return tr(u.Lang, "linked")
 	}
 	if len(e.users) >= e.cfg.MaxUsers {
 		return tr(p.lang, "full")
 	}
-	// не больше devicesInChat устройств на чат: самое давнее отключаем
-	if m := e.byChat[chat]; len(m) >= devicesInChat {
-		var old *User
-		for _, u := range m {
-			if old == nil || u.Seen < old.Seen {
-				old = u
-			}
-		}
-		e.removeUser(old)
-	}
-	now := e.ms()
-	u := &User{Key: p.key, Chat: chat, Lang: p.lang, Created: now, Seen: now, Alerts: map[string]*Alert{}, Fired: map[string]Fired{}}
-	e.addUser(u)
-	e.dirty[u.Key] = true
+	u := e.newUser(p.key, p.lang, 0)
+	e.attachChat(u, chat)
 	return tr(u.Lang, "linked")
 }
 
@@ -273,34 +349,85 @@ func (e *Engine) chatLang(chat int64, def string) string {
 	return lang(def)
 }
 
-// Status — для терминала: подключено ли устройство.
+// Status — для терминала: есть ли устройство и какие каналы включены.
 type Status struct {
-	Linked bool `json:"linked"`
-	Alerts int  `json:"alerts"`
-	Max    int  `json:"max"`
+	Device   bool `json:"device"`
+	Telegram bool `json:"telegram"`
+	Push     bool `json:"push"`
+	Alerts   int  `json:"alerts"`
+	Max      int  `json:"max"`
 }
 
 // Me: nil — ключ неизвестен (и не ждёт подключения).
 func (e *Engine) Me(key string) *Status {
 	if u := e.users[key]; u != nil {
-		return &Status{Linked: true, Alerts: len(u.Alerts), Max: e.cfg.MaxAlerts}
+		return &Status{Device: true, Telegram: u.Chat != 0, Push: u.Push != nil, Alerts: len(u.Alerts), Max: e.cfg.MaxAlerts}
 	}
 	for _, p := range e.pending {
 		if p.key == key && p.exp >= e.ms() {
-			return &Status{Linked: false, Max: e.cfg.MaxAlerts}
+			return &Status{Max: e.cfg.MaxAlerts}
 		}
 	}
 	return nil
 }
 
+// Unlink удаляет устройство целиком.
 func (e *Engine) Unlink(key string) bool {
 	u := e.users[key]
 	if u == nil {
 		return false
 	}
+	if u.Chat != 0 {
+		e.notify.Send(u.Chat, tr(u.Lang, "unlinked"))
+	}
 	e.removeUser(u)
-	e.notify.Send(u.Chat, tr(u.Lang, "unlinked"))
 	return true
+}
+
+// UnlinkTelegram отвязывает Telegram. device — осталось ли устройство (у него есть пуши).
+func (e *Engine) UnlinkTelegram(key string) (device, ok bool) {
+	u := e.users[key]
+	if u == nil {
+		return false, false
+	}
+	if u.Chat != 0 {
+		e.notify.Send(u.Chat, tr(u.Lang, "unlinked"))
+	}
+	e.detachChat(u)
+	return e.users[key] != nil, true
+}
+
+func (e *Engine) SetPush(key string, sub PushSub) bool {
+	u := e.users[key]
+	if u == nil {
+		return false
+	}
+	u.Push = &sub
+	e.dirty[u.Key] = true
+	return true
+}
+
+// ClearPush выключает пуши. device — осталось ли устройство (у него есть Telegram).
+func (e *Engine) ClearPush(key string) (device, ok bool) {
+	u := e.users[key]
+	if u == nil {
+		return false, false
+	}
+	u.Push = nil
+	e.dirty[u.Key] = true
+	if u.Chat == 0 {
+		e.removeUser(u)
+		return false, true
+	}
+	return true, true
+}
+
+// PushGone — пуш-служба ответила, что подписки больше нет (разрешение отозвали в браузере).
+func (e *Engine) PushGone(key, endpoint string) {
+	if u := e.users[key]; u != nil && u.Push != nil && u.Push.Endpoint == endpoint {
+		u.Push = nil
+		e.dirty[u.Key] = true
+	}
 }
 
 func (e *Engine) Test(key string) bool {
@@ -308,11 +435,16 @@ func (e *Engine) Test(key string) bool {
 	if u == nil {
 		return false
 	}
-	e.notify.Send(u.Chat, tr(u.Lang, "test"))
+	if u.Chat != 0 {
+		e.notify.Send(u.Chat, tr(u.Lang, "test"))
+	}
+	if u.Push != nil && e.Pusher != nil {
+		e.Pusher.Push(u.Key, *u.Push, pushPayload{Title: tr(u.Lang, "push_title"), Body: tr(u.Lang, "test"), Tag: "test"})
+	}
 	return true
 }
 
-// Stop — /stop в боте или бот заблокирован: отключаем все устройства чата.
+// Stop — /stop в боте или бот заблокирован: Telegram отвязывается от всех устройств чата.
 func (e *Engine) Stop(chat int64, tgLang string) string {
 	m := e.byChat[chat]
 	if len(m) == 0 {
@@ -320,12 +452,11 @@ func (e *Engine) Stop(chat int64, tgLang string) string {
 	}
 	l := e.chatLang(chat, tgLang)
 	for _, u := range m {
-		e.removeUser(u)
+		e.detachChat(u)
 	}
 	return tr(l, "stopped")
 }
 
-// List — /list в боте: активные оповещения всех устройств чата (одинаковые — один раз).
 func (e *Engine) List(chat int64, tgLang string) string {
 	l := e.chatLang(chat, tgLang)
 	seen := map[string]*Alert{}
@@ -421,10 +552,17 @@ func checkAlert(in *InAlert) string {
 
 // Sync принимает полный набор оповещений устройства: новые начинает отслеживать, исчезнувшие удаляет.
 // В ответе — какие из присланных уже сработали на сервере (терминал отметит их у себя).
-func (e *Engine) Sync(key string, list []InAlert) (*SyncResult, bool) {
+func (e *Engine) Sync(key string, list []InAlert) (*SyncResult, string) {
 	u := e.users[key]
 	if u == nil {
-		return nil, false
+		return nil, "unauthorized"
+	}
+	if u.Chat == 0 && u.Push == nil {
+		// оповещения некуда присылать — не тратим на них подписки
+		for _, a := range u.Alerts {
+			e.dropAlert(u, a.ID)
+		}
+		return nil, "no_channel"
 	}
 	now := e.ms()
 	res := &SyncResult{Fired: []FiredOut{}, Rejected: []Rejected{}}
@@ -499,7 +637,7 @@ func (e *Engine) Sync(key string, list []InAlert) (*SyncResult, bool) {
 	u.Seen = now
 	e.dirty[u.Key] = true
 	res.Watching = len(u.Alerts)
-	return res, true
+	return res, ""
 }
 
 // retire — эту версию оповещения удалили или заменили на устройстве u. Копии той же версии
@@ -595,14 +733,23 @@ func (e *Engine) fire(u *User, a *Alert, t Tick) {
 	e.send(u, a, alertText(u.Lang, a, last, histAt))
 }
 
-// send — одно оповещение в чат один раз, даже если оно пришло с нескольких устройств.
+// send — оповещение в Telegram и пушем. В один чат одно и то же оповещение приходит один раз,
+// даже если оно есть на нескольких устройствах (синхронизация); пуш — на каждое устройство.
 func (e *Engine) send(u *User, a *Alert, text string) {
-	vk := versionKey(u.Chat, a.ID, a.Price, a.Dir, a.Armed)
-	if at, ok := e.sent[vk]; ok && at+dedupeKeep.Milliseconds() > e.ms() {
-		return
+	now := e.ms()
+	once := func(k string) bool {
+		if at, ok := e.sent[k]; ok && at+dedupeKeep.Milliseconds() > now {
+			return false
+		}
+		e.sent[k] = now
+		return true
 	}
-	e.sent[vk] = e.ms()
-	e.notify.Send(u.Chat, text)
+	if u.Chat != 0 && once(versionKey(u.Chat, a.ID, a.Price, a.Dir, a.Armed)) {
+		e.notify.Send(u.Chat, text)
+	}
+	if u.Push != nil && e.Pusher != nil && once("p|"+u.Key+"|"+versionKey(0, a.ID, a.Price, a.Dir, a.Armed)) {
+		e.Pusher.Push(u.Key, *u.Push, pushPayload{Title: tr(u.Lang, "push_title"), Body: text, Tag: a.ID})
+	}
 }
 
 // Stats — числа для /healthz.
@@ -611,5 +758,11 @@ func (e *Engine) Stats() map[string]int {
 	for _, u := range e.users {
 		n += len(u.Alerts)
 	}
-	return map[string]int{"devices": len(e.users), "chats": len(e.byChat), "alerts": n, "symbols": len(e.index)}
+	push := 0
+	for _, u := range e.users {
+		if u.Push != nil {
+			push++
+		}
+	}
+	return map[string]int{"devices": len(e.users), "chats": len(e.byChat), "push": push, "alerts": n, "symbols": len(e.index)}
 }

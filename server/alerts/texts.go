@@ -26,6 +26,7 @@ var texts = map[string]map[string]string{
 		"unlinked":   "Устройство отключено от уведомлений.",
 		"test":       "✅ Проверка: уведомления работают.",
 		"more":       "…и ещё %d",
+		"push_title": "Оповещение о цене",
 	},
 	"en": {
 		"up":         "🔔 %s: price rose to %s (now %s)",
@@ -43,6 +44,7 @@ var texts = map[string]map[string]string{
 		"unlinked":   "This device is disconnected from notifications.",
 		"test":       "✅ Test: notifications work.",
 		"more":       "…and %d more",
+		"push_title": "Price alert",
 	},
 }
 

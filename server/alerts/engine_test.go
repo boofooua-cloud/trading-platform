@@ -46,18 +46,18 @@ func newRig(t *testing.T) *rig {
 // link подключает устройство к чату и возвращает ключ (хеш).
 func (r *rig) link(t *testing.T, chat int64) string {
 	t.Helper()
-	token, code, err := r.e.NewLink("ru")
+	token, code, err := r.e.NewLink("ru", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	key := HashToken(token)
-	if s := r.e.Me(key); s == nil || s.Linked {
+	if s := r.e.Me(key); s == nil || s.Device || s.Telegram {
 		t.Fatalf("до Start ключ должен ждать подключения: %+v", s)
 	}
 	if reply := r.e.Start(chat, code, "ru"); !strings.Contains(reply, "Готово") {
 		t.Fatalf("ответ на Start: %q", reply)
 	}
-	if s := r.e.Me(key); s == nil || !s.Linked {
+	if s := r.e.Me(key); s == nil || !s.Device || !s.Telegram {
 		t.Fatalf("после Start устройство подключено: %+v", s)
 	}
 	return key
@@ -98,7 +98,7 @@ func TestLinkErrors(t *testing.T) {
 	if reply := r.e.Start(5, "", "en"); !strings.Contains(reply, "Connect it from the terminal") {
 		t.Errorf("Start без кода: %q", reply)
 	}
-	_, code, _ := r.e.NewLink("en")
+	_, code, _ := r.e.NewLink("en", "")
 	r.now = r.now.Add(31 * time.Minute)
 	if reply := r.e.Start(5, code, "en"); !strings.Contains(reply, "expired") {
 		t.Errorf("устаревший код: %q", reply)
@@ -111,8 +111,8 @@ func TestLinkErrors(t *testing.T) {
 func TestSyncFireAndReport(t *testing.T) {
 	r := newRig(t)
 	key := r.link(t, 7)
-	res, ok := r.e.Sync(key, []InAlert{btc})
-	if !ok || res.Watching != 1 || len(res.Rejected) != 0 {
+	res, code := r.e.Sync(key, []InAlert{btc})
+	if code != "" || res.Watching != 1 || len(res.Rejected) != 0 {
 		t.Fatalf("синхронизация: %+v", res)
 	}
 	r.e.flush()

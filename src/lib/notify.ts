@@ -1,7 +1,7 @@
 import type { PriceAlert } from '../stores/alerts'
 
 /**
- * Обмен с сервером уведомлений в Telegram (server/alerts): что отправить и как принять ответ.
+ * Обмен с сервером уведомлений (server/alerts, Telegram и пуши): что отправить и как принять ответ.
  * Терминал каждый раз отправляет полный набор своих оповещений — сервер сам видит, что добавилось,
  * изменилось или исчезло. Поэтому неважно, как оповещение поменялось (график, панель, синхронизация
  * с другим устройством): достаточно отправить набор заново.
@@ -79,4 +79,19 @@ export function cleanServerUrl(raw: string): string {
   } catch {
     return ''
   }
+}
+
+/** Ключ VAPID (base64url) → байты для pushManager.subscribe */
+export function b64ToBytes(s: string): Uint8Array<ArrayBuffer> {
+  const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4))
+  const out = new Uint8Array(b.length)
+  for (let i = 0; i < b.length; i++) out[i] = b.charCodeAt(i)
+  return out
+}
+
+/** Совпадает ли ключ существующей подписки с ключом сервера (сменили сервер — нужна новая подписка) */
+export function sameKey(a: ArrayBuffer | null | undefined, b: Uint8Array): boolean {
+  if (!a) return false
+  const x = new Uint8Array(a)
+  return x.length === b.length && x.every((v, i) => v === b[i])
 }

@@ -960,8 +960,8 @@ async function chapters12to15(d) {
   )
   await d.say(
     ru(
-      'Чтобы оповещения приходили и при закрытом терминале, подключите Telegram: ссылка под полем цены, в боте нажмите «Старт». Регистрация не нужна.',
-      'To get alerts even with the terminal closed, connect Telegram: the link is under the price field, then press Start in the bot. No sign-up needed.',
+      'Чтобы оповещения приходили и при закрытом терминале, нажмите ссылку под полем цены: подключите Telegram или включите пуш-уведомления. Регистрация не нужна.',
+      'To get alerts even with the terminal closed, use the link under the price field: connect Telegram or turn on push notifications. No sign-up needed.',
     ),
     async () => {
       await d.hover('.al-form .hint >> nth=-1')

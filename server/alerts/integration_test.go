@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -135,89 +137,221 @@ func TestFeedReconnectAndCatchUp(t *testing.T) {
 	}
 }
 
-func TestAPI(t *testing.T) {
+type fakePusher struct{ out []pushPayload }
+
+func (p *fakePusher) Push(key string, sub PushSub, msg pushPayload) { p.out = append(p.out, msg) }
+
+type apiRig struct {
+	t   *testing.T
+	r   *rig
+	srv *httptest.Server
+	pu  *fakePusher
+}
+
+func newAPIRig(t *testing.T) *apiRig {
 	r := newRig(t)
 	cfg := Config{Origins: []string{"https://app.example"}, MaxAlerts: 10, MaxUsers: 10}
 	r.e.cfg = cfg
+	pu := &fakePusher{}
+	r.e.Pusher = pu
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(cancel)
 	go r.e.Run(ctx)
-	srv := httptest.NewServer(NewAPI(cfg, r.e, "test_bot").Handler())
-	defer srv.Close()
-
-	do := func(method, path, token, body string, origin string) (*http.Response, map[string]any) {
-		t.Helper()
-		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
-		if origin != "" {
-			req.Header.Set("Origin", origin)
-		}
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer res.Body.Close()
-		var out map[string]any
-		_ = json.NewDecoder(res.Body).Decode(&out)
-		return res, out
+	v, err := loadVAPID(t.TempDir(), "", "https://app.example")
+	if err != nil {
+		t.Fatal(err)
 	}
+	srv := httptest.NewServer(NewAPI(cfg, r.e, "test_bot", v).Handler())
+	t.Cleanup(srv.Close)
+	return &apiRig{t, r, srv, pu}
+}
 
-	res, _ := do("OPTIONS", "/v1/alerts", "", "", "https://app.example")
-	if res.StatusCode != 204 || res.Header.Get("Access-Control-Allow-Origin") != "https://app.example" || !strings.Contains(res.Header.Get("Access-Control-Allow-Methods"), "PUT") {
+func (a *apiRig) do(method, path, token, body, origin string) (*http.Response, map[string]any) {
+	a.t.Helper()
+	req, _ := http.NewRequest(method, a.srv.URL+path, strings.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&out)
+	return res, out
+}
+
+const app = "https://app.example"
+
+func TestAPITelegram(t *testing.T) {
+	a := newAPIRig(t)
+	res, _ := a.do("OPTIONS", "/v1/alerts", "", "", app)
+	if res.StatusCode != 204 || res.Header.Get("Access-Control-Allow-Origin") != app || !strings.Contains(res.Header.Get("Access-Control-Allow-Methods"), "PUT") {
 		t.Fatalf("preflight: %d %v", res.StatusCode, res.Header)
 	}
-	if res, _ := do("POST", "/v1/link", "", `{}`, "https://evil.example"); res.StatusCode != 403 {
+	if res, _ := a.do("POST", "/v1/link", "", `{}`, "https://evil.example"); res.StatusCode != 403 {
 		t.Fatalf("чужой сайт: %d", res.StatusCode)
 	}
 
-	res, out := do("POST", "/v1/link", "", `{"lang":"en"}`, "https://app.example")
+	res, out := a.do("POST", "/v1/link", "", `{"lang":"en"}`, app)
 	token, _ := out["token"].(string)
 	link, _ := out["url"].(string)
 	if res.StatusCode != 200 || len(token) < 40 || !strings.HasPrefix(link, "https://t.me/test_bot?start=") {
 		t.Fatalf("ссылка: %d %v", res.StatusCode, out)
 	}
-	if res, out := do("GET", "/v1/me", token, "", ""); res.StatusCode != 200 || out["linked"] != false {
+	if res.Header.Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(res.Header.Get("Content-Security-Policy"), "default-src 'none'") {
+		t.Fatalf("заголовки безопасности: %v", res.Header)
+	}
+	if res, out := a.do("GET", "/v1/me", token, "", ""); res.StatusCode != 200 || out["device"] != false {
 		t.Fatalf("до Start: %d %v", res.StatusCode, out)
 	}
 	code := strings.TrimPrefix(link, "https://t.me/test_bot?start=")
-	r.e.Do(func() { r.e.Start(42, code, "en") })
-	if res, out := do("GET", "/v1/me", token, "", ""); res.StatusCode != 200 || out["linked"] != true {
+	a.r.e.Do(func() { a.r.e.Start(42, code, "en") })
+	if res, out := a.do("GET", "/v1/me", token, "", ""); res.StatusCode != 200 || out["telegram"] != true || out["push"] != false {
 		t.Fatalf("после Start: %d %v", res.StatusCode, out)
 	}
 
 	body := `{"alerts":[{"id":"a1","exchange":"bybit","market":"spot","symbol":"ethusdt","price":2500,"dir":"down","armed":5}]}`
-	res, out = do("PUT", "/v1/alerts", token, body, "https://app.example")
+	res, out = a.do("PUT", "/v1/alerts", token, body, app)
 	if res.StatusCode != 200 || out["watching"] != float64(1) || res.Header.Get("Access-Control-Allow-Origin") == "" {
 		t.Fatalf("синхронизация: %d %v", res.StatusCode, out)
 	}
-	if res, _ := do("PUT", "/v1/alerts", token, `не json`, ""); res.StatusCode != 400 {
+	if res, _ := a.do("PUT", "/v1/alerts", token, `не json`, ""); res.StatusCode != 400 {
 		t.Fatalf("плохое тело: %d", res.StatusCode)
 	}
-	if res, _ := do("PUT", "/v1/alerts", "x-not-a-valid-token-at-all-xxxxxx", body, ""); res.StatusCode != 401 {
-		t.Fatalf("чужой ключ: %d", res.StatusCode)
-	}
-	if res, _ := do("POST", "/v1/test", token, "", ""); res.StatusCode != 200 {
+	if res, _ := a.do("POST", "/v1/test", token, "", ""); res.StatusCode != 200 {
 		t.Fatalf("тест: %d", res.StatusCode)
 	}
-	if res, _ := do("DELETE", "/v1/me", token, "", ""); res.StatusCode != 200 {
-		t.Fatalf("отключение: %d", res.StatusCode)
+	if res, out := a.do("DELETE", "/v1/telegram", token, "", ""); res.StatusCode != 200 || out["device"] != false {
+		t.Fatalf("отвязка Telegram без пушей удаляет устройство: %d %v", res.StatusCode, out)
 	}
-	if res, _ := do("GET", "/v1/me", token, "", ""); res.StatusCode != 401 {
+	if res, _ := a.do("GET", "/v1/me", token, "", ""); res.StatusCode != 401 {
 		t.Fatalf("после отключения: %d", res.StatusCode)
 	}
 	var texts []string
-	r.e.Do(func() {
-		for _, s := range r.bot.out {
+	a.r.e.Do(func() {
+		for _, s := range a.r.bot.out {
 			texts = append(texts, s.text)
 		}
 	})
 	if len(texts) != 2 || !strings.Contains(texts[0], "Test") || !strings.Contains(texts[1], "disconnected") {
 		t.Fatalf("сообщения в Telegram: %q", texts)
 	}
-	if res, out := do("GET", "/healthz", "", "", ""); res.StatusCode != 200 || out["ok"] != true {
-		t.Fatalf("healthz: %d %v", res.StatusCode, out)
+	// счётчики видны только изнутри (в тесте запрос идёт с 127.0.0.1)
+	if res, out := a.do("GET", "/healthz", "", "", ""); res.StatusCode != 200 || out["ok"] != true || out["stats"] == nil {
+		t.Fatalf("healthz изнутри: %d %v", res.StatusCode, out)
+	}
+}
+
+func TestAPIPush(t *testing.T) {
+	a := newAPIRig(t)
+	res, out := a.do("GET", "/v1/push/key", "", "", app)
+	if key, _ := out["key"].(string); res.StatusCode != 200 || len(key) != 87 {
+		t.Fatalf("ключ VAPID: %d %v", res.StatusCode, out)
+	}
+	res, out = a.do("POST", "/v1/device", "", `{"lang":"ru"}`, app)
+	token, _ := out["token"].(string)
+	if res.StatusCode != 200 || len(token) < 40 {
+		t.Fatalf("устройство: %d %v", res.StatusCode, out)
+	}
+	body := `{"alerts":[{"id":"a1","exchange":"binance","market":"futures","symbol":"BTCUSDT","price":100000,"dir":"up","armed":1}]}`
+	if res, out := a.do("PUT", "/v1/alerts", token, body, ""); res.StatusCode != 409 || out["error"] != "no_channel" {
+		t.Fatalf("без каналов оповещения не отслеживаются: %d %v", res.StatusCode, out)
+	}
+
+	uaPriv, _ := ecdh.P256().GenerateKey(rand.Reader)
+	p256 := b64.EncodeToString(uaPriv.PublicKey().Bytes())
+	sub := func(endpoint string) string {
+		return fmt.Sprintf(`{"endpoint":%q,"expirationTime":null,"keys":{"p256dh":%q,"auth":"MDEyMzQ1Njc4OWFiY2RlZg"}}`, endpoint, p256)
+	}
+	for _, bad := range []string{"https://169.254.169.254/latest", "http://fcm.googleapis.com/x", "https://evil.example/x"} {
+		if res, out := a.do("PUT", "/v1/push", token, sub(bad), ""); res.StatusCode != 400 || out["error"] != "bad_endpoint" {
+			t.Fatalf("адрес %s не должен приниматься: %d %v", bad, res.StatusCode, out)
+		}
+	}
+	if res, _ := a.do("PUT", "/v1/push", token, sub("https://fcm.googleapis.com/fcm/send/abc"), ""); res.StatusCode != 200 {
+		t.Fatalf("подписка: %d", res.StatusCode)
+	}
+	if res, out := a.do("GET", "/v1/me", token, "", ""); out["push"] != true || out["telegram"] != false {
+		t.Fatalf("me: %d %v", res.StatusCode, out)
+	}
+	if res, out := a.do("PUT", "/v1/alerts", token, body, ""); res.StatusCode != 200 || out["watching"] != float64(1) {
+		t.Fatalf("с пушами оповещения отслеживаются: %d %v", res.StatusCode, out)
+	}
+	// срабатывание — пуш
+	a.r.e.Do(func() {
+		a.r.now = a.r.now.Add(time.Minute)
+		a.r.e.OnTick(Tick{Key: btcKey, Start: a.r.now.UnixMilli(), High: 100500, Low: 99000, Close: 100200})
+	})
+	var pushes []pushPayload
+	a.r.e.Do(func() { pushes = append(pushes, a.pu.out...) })
+	if len(pushes) != 1 || pushes[0].Tag != "a1" || pushes[0].Title != "Оповещение о цене" || !strings.Contains(pushes[0].Body, "цена поднялась до 100 000") {
+		t.Fatalf("пуш о срабатывании: %+v", pushes)
+	}
+	// Telegram к тому же устройству: ссылка с ключом не создаёт новый ключ
+	res, out = a.do("POST", "/v1/link", token, `{}`, "")
+	if _, has := out["token"]; res.StatusCode != 200 || has {
+		t.Fatalf("привязка Telegram к устройству: %d %v", res.StatusCode, out)
+	}
+	code := strings.TrimPrefix(out["url"].(string), "https://t.me/test_bot?start=")
+	a.r.e.Do(func() { a.r.e.Start(9, code, "ru") })
+	if _, out := a.do("GET", "/v1/me", token, "", ""); out["push"] != true || out["telegram"] != true {
+		t.Fatalf("оба канала: %v", out)
+	}
+	// /stop в боте — пуши остаются
+	a.r.e.Do(func() { a.r.e.Stop(9, "ru") })
+	if _, out := a.do("GET", "/v1/me", token, "", ""); out["push"] != true || out["telegram"] != false {
+		t.Fatalf("после /stop: %v", out)
+	}
+	// подписку отозвали в браузере — пуш-служба ответила 410
+	a.r.e.Do(func() { a.r.e.PushGone(HashToken(token), "https://fcm.googleapis.com/fcm/send/abc") })
+	if _, out := a.do("GET", "/v1/me", token, "", ""); out["push"] != false || out["device"] != true {
+		t.Fatalf("после отзыва подписки: %v", out)
+	}
+	a.do("PUT", "/v1/push", token, sub("https://fcm.googleapis.com/fcm/send/new"), "")
+	if res, out := a.do("DELETE", "/v1/push", token, "", ""); res.StatusCode != 200 || out["device"] != false {
+		t.Fatalf("выключили пуши — устройство без каналов удаляется: %d %v", res.StatusCode, out)
+	}
+}
+
+func TestAPILimits(t *testing.T) {
+	a := newAPIRig(t)
+	// перебор ключей: после 20 неверных с одного адреса — пауза, даже для верного ключа
+	_, out := a.do("POST", "/v1/device", "", `{}`, "")
+	good, _ := out["token"].(string)
+	for i := 0; i < 20; i++ {
+		if res, _ := a.do("GET", "/v1/me", strings.Repeat("x", 43), "", ""); res.StatusCode != 401 {
+			t.Fatalf("неверный ключ: %d", res.StatusCode)
+		}
+	}
+	if res, _ := a.do("GET", "/v1/me", good, "", ""); res.StatusCode != 429 {
+		t.Fatalf("после перебора адрес временно закрыт: %d", res.StatusCode)
+	}
+	// новые устройства и ссылки — не больше 10 в час с адреса (одно уже создано)
+	n := 0
+	for i := 0; i < 12; i++ {
+		if res, _ := a.do("POST", "/v1/link", "", `{}`, ""); res.StatusCode == 200 {
+			n++
+		}
+	}
+	if n != 9 {
+		t.Fatalf("ссылок пропущено %d, ожидалось 9", n)
+	}
+	// большое тело отклоняется
+	big := `{"alerts":[` + strings.Repeat(`{"id":"x"},`, 30000) + `{}]}`
+	if res, _ := a.do("PUT", "/v1/alerts", good, big, ""); res.StatusCode != 429 && res.StatusCode != 400 {
+		t.Fatalf("большое тело: %d", res.StatusCode)
+	}
+	l := newLimiter(1, time.Minute)
+	for i := 0; i < limiterKeys; i++ {
+		l.hits[fmt.Sprint(i)] = 1
+	}
+	if l.allow("новый") {
+		t.Fatal("при переполнении счётчиков новые ключи не пропускаются")
 	}
 }
 

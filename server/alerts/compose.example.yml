@@ -21,5 +21,19 @@ services:
       driver: json-file
       options: { max-size: 10m, max-file: "3" }
 
+  # Вариант с Cloudflare Tunnel: раскомментируйте, уберите ports у alerts и добавьте TUNNEL_TOKEN в .env.
+  # Туннель сам подключается к Cloudflare изнутри и ходит к http://alerts:8080 — наружу не открыто ничего.
+  # tunnel:
+  #   image: cloudflare/cloudflared:latest   # закрепите конкретную версию
+  #   command: tunnel --no-autoupdate run
+  #   restart: unless-stopped
+  #   environment:
+  #     TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+  #   read_only: true
+  #   cap_drop: [ALL]
+  #   security_opt: ["no-new-privileges:true"]
+  #   mem_limit: 64m
+  #   depends_on: [alerts]
+
 volumes:
   alerts-data:
