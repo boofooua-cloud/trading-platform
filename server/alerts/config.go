@@ -132,8 +132,19 @@ func loadJournalConfig() (JConfig, error) {
 		Free:      map[int64]bool{},
 		Hosts:     defaultHosts(),
 	}
-	if v, err := strconv.Atoi(env("JOURNAL_TRIAL_DAYS", "0")); err == nil && v > 0 {
+	// пробный срок: JOURNAL_TRIAL_DAYS=0 выключает
+	if v, err := strconv.Atoi(env("JOURNAL_TRIAL_DAYS", "15")); err == nil && v > 0 {
 		j.Trial = time.Duration(v) * day
+	}
+	j.TrialEvery = time.Duration(envInt("JOURNAL_TRIAL_EVERY_DAYS", 180)) * day
+	// второй срок — полгода дешевле; JOURNAL_PRICE_6M=off убирает его
+	if p := env("JOURNAL_PRICE_6M", "20"); p != "off" {
+		if v, err := strconv.ParseFloat(p, 64); err != nil || v <= 0 {
+			return j, errors.New("JOURNAL_PRICE_6M: нужна цена в долларах, например 20, или off")
+		}
+		if j.Period != 180*day {
+			j.More = append(j.More, Plan{Days: 180, Price: p})
+		}
 	}
 	if v, err := strconv.ParseFloat(j.Price, 64); err != nil || v <= 0 {
 		return j, errors.New("JOURNAL_PRICE: нужна цена в долларах, например 5")

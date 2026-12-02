@@ -45,6 +45,8 @@ const (
 	devicesInChat = 10
 	userIdle      = 180 * 24 * time.Hour // устройство без оповещений, не заходившее полгода, забываем
 	bareIdle      = 24 * time.Hour       // устройство без каналов (не включили пуши) удаляем через сутки
+	offerAfter    = 24 * time.Hour       // пробный срок предлагаем не раньше чем через сутки после подключения
+	offerEvery    = 180 * 24 * time.Hour // и не чаще раза в полгода
 	thanksAfter   = 30 * 24 * time.Hour  // «спасибо» бесплатным пользователям — не раньше чем через месяц после подключения
 )
 
@@ -62,6 +64,8 @@ type Engine struct {
 	// Thanks — ежемесячное «спасибо» с предложением поддержать проект (nil — не писать);
 	// Paying — чат платит за подписку: таким не напоминаем
 	Thanks func(lang string) Msg
+	// Offer — предложение чату (пробный срок сбора сделок для журнала); ok == false — предлагать нечего
+	Offer  func(chat int64, lang string) (Msg, bool)
 	Paying func(chat int64) bool
 
 	users   map[string]*User
@@ -187,6 +191,7 @@ func (e *Engine) cleanup() {
 		}
 	}
 	e.thank()
+	e.offer()
 	for _, u := range e.users {
 		e.pruneFired(u)
 		bare := u.Chat == 0 && u.Push == nil
@@ -394,6 +399,40 @@ func (e *Engine) thank() {
 			e.dirty[u.Key] = true
 		}
 		e.notify.SendRich(chat, e.Thanks(l))
+	}
+}
+
+// offer предлагает в Telegram пробный срок сбора сделок тем, кто подключён к боту и не подписан:
+// не чаще раза в полгода на чат, не раньше чем через сутки после подключения и только днём (UTC).
+// Кому предлагать, решает Offer — он знает о подписках.
+func (e *Engine) offer() {
+	if e.Offer == nil {
+		return
+	}
+	now := e.now().UTC()
+	if now.Hour() < 8 || now.Hour() >= 18 {
+		return
+	}
+	ms := now.UnixMilli()
+	for chat, devices := range e.byChat {
+		var last int64
+		first, l := ms, ""
+		for _, u := range devices {
+			last, first = max(last, u.Offered), min(first, u.Created)
+			l = u.Lang
+		}
+		if ms-first < offerAfter.Milliseconds() || (last > 0 && ms-last < offerEvery.Milliseconds()) {
+			continue
+		}
+		m, ok := e.Offer(chat, l)
+		if !ok {
+			continue
+		}
+		for _, u := range devices {
+			u.Offered = ms
+			e.dirty[u.Key] = true
+		}
+		e.notify.SendRich(chat, m)
 	}
 }
 

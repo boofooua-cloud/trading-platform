@@ -126,6 +126,9 @@ func run() error {
 			engine.Paying = journal.Paying
 		}
 	}
+	if journal != nil {
+		engine.Offer = journal.TrialOffer
+	}
 	go bot.SetCommands(ctx, journal != nil)
 	go bot.Poll(ctx, ui.Handle)
 

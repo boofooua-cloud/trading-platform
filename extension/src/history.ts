@@ -30,6 +30,8 @@ interface Saved {
   startedAt: number
   since: number
   progress: number
+  /** с какого момента история загружена полностью (после первой загрузки до конца) */
+  from?: number
   error?: BridgeErrorCode
   message?: string
 }
@@ -39,6 +41,8 @@ const fresh = (): Saved => ({ pulledAt: 0, rev: 0, cursor: null, startedAt: 0, s
 /** После первой загрузки берём с запасом назад: биржа может дописать исполнения задним числом */
 const OVERLAP = 30 * 60_000
 const DAY = 86_400_000
+/** Насколько глубже загруженного должна стать нужная история, чтобы догружать её */
+const BACKFILL_SLACK = DAY
 
 export interface HistoryDeps {
   store: HistoryStore
@@ -55,6 +59,16 @@ export function createHistory({ store, client, contextOf, now }: HistoryDeps) {
   const load = async (id: string): Promise<Saved> => ({ ...fresh(), ...((await store.get<Saved>('st:' + id)) ?? {}) })
   const save = (id: string, st: Saved) => store.set('st:' + id, st)
 
+  /**
+   * С какого момента история уже загружена. У счетов, загруженных до того, как это стали запоминать, —
+   * по самому раннему исполнению: так недостающая часть один раз догрузится, а не пропадёт.
+   */
+  async function loadedFrom(id: string, st: Saved): Promise<number> {
+    const earliest = await store.get<number>('earliest:' + id)
+    return earliest || st.pulledAt
+  }
+
+  /** depthDays — на сколько дней назад нужна история; 0 — вся, что отдаёт биржа */
   async function run(id: string, depthDays: number): Promise<void> {
     const st = await load(id)
     delete st.error
@@ -65,7 +79,12 @@ export function createHistory({ store, client, contextOf, now }: HistoryDeps) {
       const api = client(acc.exchange)
       if (!st.cursor) {
         st.startedAt = now()
-        st.since = st.pulledAt ? st.pulledAt - OVERLAP : st.startedAt - depthDays * DAY
+        // глубже, чем отдаёт биржа, просить незачем: иначе «догрузка» шла бы при каждом обновлении
+        const want = Math.max(st.startedAt - api.maxDepth, depthDays > 0 ? st.startedAt - depthDays * DAY : 0)
+        // первая загрузка или глубину увеличили — грузим с нужного момента (уже загруженное не теряется);
+        // иначе только новое
+        if (st.pulledAt && !st.from) st.from = await loadedFrom(id, st)
+        st.since = !st.pulledAt || want < st.from! - BACKFILL_SLACK ? want : st.pulledAt - OVERLAP
         st.progress = 0
       }
       await save(id, st)
@@ -106,6 +125,7 @@ export function createHistory({ store, client, contextOf, now }: HistoryDeps) {
         st.rev++
       }
       st.pulledAt = st.startedAt
+      st.from = Math.min(st.since, st.from || Infinity)
       st.progress = 1
     } catch (e) {
       st.error = e instanceof BridgeError ? e.code : 'exchange'
@@ -130,6 +150,7 @@ export function createHistory({ store, client, contextOf, now }: HistoryDeps) {
       for (const id of ids) {
         const st = await load(id)
         const s: AccountStatus = { busy: running.has(id), progress: st.progress, pulledAt: st.pulledAt, rev: st.rev }
+        if (st.from) s.from = st.from
         if (st.error && !s.busy) {
           s.error = st.error
           if (st.message) s.message = st.message

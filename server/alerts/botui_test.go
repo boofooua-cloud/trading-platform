@@ -134,35 +134,60 @@ func TestBotJournalButtons(t *testing.T) {
 	uiT = t
 	jr := newJRig(t, true)
 	jr.cfg.JournalURL = "https://app.example/tvx/journal/#accounts"
+	jr.cfg.More = []Plan{{Days: 180, Price: "20"}}
 	jr.start(map[int64]*Owner{})
 	r := newUIRig(t, jr.j)
 	jr.j.notify = r.bot
 	r.link(7, "ru", true)
 
 	m := r.say(7, "/journal", "")
-	if !strings.Contains(m.Text, "5 $ за 30 дней") || !strings.Contains(buttons(m), "💳 Оплатить 5 $→/pay") || !strings.Contains(buttons(m), "Открыть журнал→https://app.example/tvx/journal/#accounts") {
+	if !strings.Contains(m.Text, "5 $ за 30 дней") || !strings.Contains(m.Text, "или 20 $ за 6 месяцев") || !strings.Contains(buttons(m), "💳 30 дней — 5 $→/pay 30") || !strings.Contains(buttons(m), "💳 6 месяцев — 20 $→/pay 180") || !strings.Contains(buttons(m), "Открыть журнал→https://app.example/tvx/journal/#accounts") {
 		t.Fatalf("/journal: %s | %s", m.Text, buttons(m))
 	}
+	// /pay без срока — сначала выбор
+	if m = r.say(7, "/pay", ""); !strings.Contains(m.Text, "Выберите срок") || !strings.Contains(buttons(m), "→/pay 180") || len(jr.pay.created) != 0 {
+		t.Fatalf("выбор срока: %s | %s", m.Text, buttons(m))
+	}
 	// счёт — кнопкой со ссылкой, а не текстом
-	m = r.say(7, "/pay", "")
+	m = r.say(7, "/pay 30", "")
 	if !strings.Contains(buttons(m), "💳 Оплатить 5 $ в Crypto Bot→https://t.me/CryptoBot?start=IV1") || strings.Contains(m.Text, "https://") {
 		t.Fatalf("/pay: %s | %s", m.Text, buttons(m))
 	}
 	jr.pay.set(1, "paid")
 	jr.j.checkInvoices(t.Context())
-	if m = r.say(7, "/journal", ""); !strings.Contains(m.Text, "оплачен до") || !strings.Contains(buttons(m), "💳 Продлить за 5 $→/pay") {
+	if m = r.say(7, "/journal", ""); !strings.Contains(m.Text, "оплачен до") || !strings.Contains(buttons(m), "💳 Продлить на 6 месяцев — 20 $→/pay 180") {
 		t.Fatalf("после оплаты: %s | %s", m.Text, buttons(m))
 	}
-	// напоминание за три дня до конца — с кнопкой продления
+	// полгода: отдельный счёт на 20 долларов, срок прибавляется к оставшемуся
+	if m = r.say(7, "/pay 180", ""); !strings.Contains(m.Text, "20 $ за 6 месяцев") || !strings.Contains(buttons(m), "💳 Оплатить 20 $ в Crypto Bot→https://t.me/CryptoBot?start=IV2") {
+		t.Fatalf("/pay 180: %s | %s", m.Text, buttons(m))
+	}
+	if req := jr.pay.created[1]; req["amount"] != "20" || !strings.Contains(req["description"].(string), "6 месяцев") {
+		t.Fatalf("счёт на полгода: %v", req)
+	}
+	jr.pay.set(2, "paid")
+	jr.j.checkInvoices(t.Context())
+	if got, want := jr.j.Status(7).PaidUntil, jr.now.Add(210*24*time.Hour).UnixMilli(); got != want {
+		t.Fatalf("после оплаты полугода: %d, ждали %d", got, want)
+	}
+	if m = r.say(7, "/pay 77", ""); !strings.Contains(m.Text, "Выберите срок") {
+		t.Fatalf("неизвестный срок: %s", m.Text)
+	}
+	// напоминание за три дня до конца — с кнопками продления
 	if _, err := jr.j.AddAccount(t.Context(), 7, "ru", "bybit", kindLive, "", bbCreds, 30); err != nil {
 		t.Fatal(err)
 	}
-	jr.now = jr.now.Add(28 * 24 * time.Hour)
+	jr.now = jr.now.Add(208 * 24 * time.Hour)
 	jr.j.housekeeping()
+	// (в тот же обход приходит и предупреждение об истекающем ключе — ищем именно напоминание о подписке)
 	r.bot.mu.Lock()
-	m = r.bot.rich[len(r.bot.rich)-1]
+	for _, x := range r.bot.rich {
+		if strings.Contains(x.Text, "заканчивается") {
+			m = x
+		}
+	}
 	r.bot.mu.Unlock()
-	if !strings.Contains(m.Text, "заканчивается") || !strings.Contains(buttons(m), "→/pay") {
+	if !strings.Contains(m.Text, "заканчивается") || !strings.Contains(buttons(m), "→/pay 30") || !strings.Contains(buttons(m), "→/pay 180") {
 		t.Fatalf("напоминание: %s | %s", m.Text, buttons(m))
 	}
 	// язык, выбранный в боте, меняет и сообщения о подписке
@@ -335,5 +360,102 @@ func TestTextsBilingual(t *testing.T) {
 	raw, _ := json.Marshal(m.params(1))
 	if !strings.Contains(string(raw), `"parse_mode":"HTML"`) || !strings.Contains(string(raw), `"url":"`+donatePayURL+`"`) {
 		t.Fatalf("параметры сообщения: %s", raw)
+	}
+}
+
+// Пробный срок предлагается в Telegram тем, кто не подписан: раз в полгода, днём, и включается кнопкой.
+func TestBotTrialOffer(t *testing.T) {
+	uiT = t
+	jr := newJRig(t, true)
+	jr.cfg.Trial, jr.cfg.TrialEvery = 15*24*time.Hour, 180*24*time.Hour
+	jr.cfg.More = []Plan{{Days: 180, Price: "20"}}
+	jr.start(map[int64]*Owner{})
+	r := newUIRig(t, jr.j)
+	jr.j.notify = r.bot
+	r.e.Thanks = nil
+	r.e.Offer = jr.j.TrialOffer
+	at := func(tm time.Time) {
+		r.e.Do(func() { r.now = tm })
+		jr.now = tm
+	}
+	start := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
+	at(start)
+	r.link(20, "ru", false) // не подписан
+	r.link(21, "en", false) // подписка оплачена
+	jr.j.mu.Lock()
+	jr.j.owners[21] = &Owner{Chat: 21, Lang: "en", PaidUntil: start.Add(400 * 24 * time.Hour).UnixMilli(), PaidIDs: []int64{1}}
+	jr.j.mu.Unlock()
+
+	offers := func() (n int, last Msg) {
+		r.bot.mu.Lock()
+		defer r.bot.mu.Unlock()
+		for _, m := range r.bot.rich {
+			if strings.Contains(m.Text, "15 дней бесплатно") || strings.Contains(m.Text, "15 days free") {
+				n++
+				last = m
+			}
+		}
+		return
+	}
+	tick := func(tm time.Time) {
+		at(tm)
+		r.e.Do(func() {
+			// терминал у всех «заходит»: устройство, не заходившее полгода, сервер забывает
+			for _, u := range r.e.users {
+				u.Seen = r.e.ms()
+			}
+			r.e.cleanup()
+		})
+	}
+	tick(start.Add(2 * time.Hour))
+	if n, _ := offers(); n != 0 {
+		t.Fatal("предложение в первые сутки после подключения")
+	}
+	tick(start.Add(36 * time.Hour)) // полночь UTC
+	if n, _ := offers(); n != 0 {
+		t.Fatal("предложение ночью")
+	}
+	tick(start.Add(46 * time.Hour))
+	n, m := offers()
+	if n != 1 || !strings.Contains(m.Text, "20 $ за 6 месяцев") || !strings.Contains(buttons(m), "🎁 Попробовать 15 дней бесплатно→/trial") {
+		t.Fatalf("предложение: %d %s | %s", n, m.Text, buttons(m))
+	}
+	tick(start.Add(70 * time.Hour))
+	if n, _ := offers(); n != 1 {
+		t.Fatal("предложение повторилось")
+	}
+	// кнопка включает пробный срок
+	m = r.say(20, "/trial", "")
+	if !strings.Contains(m.Text, "Пробный срок включён до") || !jr.j.Status(20).Active {
+		t.Fatalf("/trial: %s", m.Text)
+	}
+	if m = r.say(20, "/trial", ""); !strings.Contains(m.Text, "сейчас недоступен") || !strings.Contains(buttons(m), "→/pay 30") {
+		t.Fatalf("повторный /trial: %s | %s", m.Text, buttons(m))
+	}
+	// в /journal кнопка пробного срока есть только у тех, кому он доступен
+	r.link(22, "ru", false)
+	if m = r.say(22, "/journal", ""); !strings.Contains(buttons(m), "→/trial") {
+		t.Fatalf("/journal без кнопки пробного срока: %s", buttons(m))
+	}
+	if m = r.say(20, "/journal", ""); strings.Contains(buttons(m), "→/trial") {
+		t.Fatalf("/journal с кнопкой пробного срока на пробном сроке: %s", buttons(m))
+	}
+	// через полгода, когда подписки нет, — предлагаем снова; подписанному не предлагаем никогда
+	for d := 3; d <= 200; d += 3 {
+		tick(start.Add(time.Duration(d)*24*time.Hour + 2*time.Hour))
+	}
+	r.bot.mu.Lock()
+	perChat := 0
+	for _, x := range r.bot.rich {
+		if strings.Contains(x.Text, "15 days free") {
+			perChat++
+		}
+	}
+	r.bot.mu.Unlock()
+	if perChat != 0 {
+		t.Fatal("пробный срок предложен подписанному")
+	}
+	if n, _ := offers(); n != 4 { // чат 20: два раза (сразу и через полгода), чат 22: два раза
+		t.Fatalf("предложений за 200 дней: %d", n)
 	}
 }

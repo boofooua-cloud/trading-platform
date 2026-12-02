@@ -1,4 +1,4 @@
-import type { PullChunk, PullCursor } from '../../../journal/src/core/protocol'
+import { historyDaysOf, type PullChunk, type PullCursor } from '../../../journal/src/core/protocol'
 import type { Fill, Funding, OpenPosition, Snapshot } from '../../../journal/src/core/types'
 import { BridgeError, WEEK, httpGet, num, query, readJson, type Ctx } from './http'
 import { KeyRejected, type ExchangeClient } from './types'
@@ -18,7 +18,7 @@ export interface BinanceHosts {
 export const BINANCE_HOSTS: BinanceHosts = { futures: 'https://fapi.binance.com', spot: 'https://api.binance.com' }
 
 /** Глубина истории, которую отдаёт биржа: 3 месяца; берём с запасом */
-export const BINANCE_DEPTH = 88 * 86_400_000
+export const BINANCE_DEPTH = historyDaysOf('binance') * 86_400_000
 const RECV_WINDOW = 10_000
 const PAGE_MAX = 1000
 /** сколько запросов делаем за одно обращение сайта */
@@ -198,6 +198,8 @@ export function binance(hosts: BinanceHosts = BINANCE_HOSTS, opts: { page?: numb
   }
 
   return {
+    maxDepth: BINANCE_DEPTH,
+
     async verify(ctx) {
       const r = await signedGet(ctx, 'spot', '/sapi/v1/account/apiRestrictions')
       const risky = RISKY.filter((k) => r?.[k] === true)

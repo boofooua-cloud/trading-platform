@@ -29,7 +29,11 @@ type JConfig struct {
 	Price  string
 	Slots  int
 	Period time.Duration
-	Trial  time.Duration
+	// More — другие сроки подписки (например, полгода дешевле); первый срок — Price за Period
+	More []Plan
+	// Trial — пробный срок без оплаты; взять его можно раз в TrialEvery, пока подписки нет
+	Trial      time.Duration
+	TrialEvery time.Duration
 	// Crypto Pay; без токена оплаты нет и сборщик открыт всем, кто подключился (свой сервер)
 	PayToken, PayAPI string
 	// чаты с бесплатным доступом
@@ -47,8 +51,30 @@ type JConfig struct {
 	Hosts      ExchangeHosts
 }
 
-// JInvoice — выставленный и ещё не оплаченный счёт.
+// Plan — срок подписки и его цена в долларах.
+type Plan struct {
+	Days  int    `json:"days"`
+	Price string `json:"price"`
+}
+
+// Plans — все сроки подписки: основной и дополнительные.
+func (c JConfig) Plans() []Plan {
+	return append([]Plan{{Days: int(c.Period.Hours() / 24), Price: c.Price}}, c.More...)
+}
+
+// plan — срок по числу дней; 0 — основной.
+func (c JConfig) plan(days int) (Plan, bool) {
+	for i, p := range c.Plans() {
+		if p.Days == days || (days == 0 && i == 0) {
+			return p, true
+		}
+	}
+	return Plan{}, false
+}
+
+// JInvoice — выставленный и ещё не оплаченный счёт. Days — на какой срок (0 — основной).
 type JInvoice struct {
+	Days    int    `json:"days,omitempty"`
 	ID      int64  `json:"id"`
 	URL     string `json:"url"`
 	Expires int64  `json:"expires"`
@@ -61,9 +87,13 @@ type Owner struct {
 	Created   int64       `json:"created"`
 	PaidUntil int64       `json:"paidUntil"`
 	Accounts  []*JAccount `json:"accounts"`
-	Invoice   *JInvoice   `json:"invoice,omitempty"`
+	// Invoices — выставленные счета, по одному на срок; Invoice — прежний вид записи (один счёт)
+	Invoices []JInvoice `json:"invoices,omitempty"`
+	Invoice  *JInvoice  `json:"invoice,omitempty"`
 	// PaidIDs — уже зачтённые счета: один счёт дважды не продлевает
 	PaidIDs []int64 `json:"paidIds,omitempty"`
+	// TrialAt — когда последний раз включали пробный срок
+	TrialAt int64 `json:"trialAt,omitempty"`
 	// Warned — о чём уже напомнили: 1 — скоро конец подписки, 2 — закончилась, 3 — данные скоро удалятся
 	Warned int `json:"warned,omitempty"`
 }
@@ -457,8 +487,7 @@ func (j *Journal) housekeeping() {
 	now := j.ms()
 	day := dayMs
 	for chat, o := range j.owners {
-		if o.Invoice != nil && o.Invoice.Expires < now {
-			o.Invoice = nil
+		if o.dropInvoices(func(inv JInvoice) bool { return inv.Expires+300_000 < now }) {
 			j.dirty[chat] = true
 		}
 		if !j.free(chat) {
@@ -466,7 +495,7 @@ func (j *Journal) housekeeping() {
 			switch {
 			case o.PaidUntil == 0:
 				// ещё не платил: запись без счетов и без выставленного счёта не нужна
-				if len(o.Accounts) == 0 && o.Invoice == nil && o.Created < now-day {
+				if len(o.Accounts) == 0 && len(o.Invoices) == 0 && o.Created < now-day {
 					delete(j.owners, chat)
 					delete(j.dirty, chat)
 					j.store.DeleteOwner(chat)
@@ -530,31 +559,49 @@ func (j *Journal) owner(chat int64, l string) (*Owner, error) {
 	}
 	now := j.ms()
 	o := &Owner{Chat: chat, Lang: lang(l), Created: now}
-	if j.cfg.Trial > 0 && !j.free(chat) {
-		o.PaidUntil = now + j.cfg.Trial.Milliseconds()
-	}
 	j.owners[chat] = o
 	j.dirty[chat] = true
 	return o, nil
 }
 
-// credit зачитывает оплаченный счёт: подписка продлевается на период от конца текущей (или от сейчас).
-func (j *Journal) credit(o *Owner, invoice int64) bool {
+// dropInvoices убирает счета, для которых gone вернула true; сообщает, изменился ли список.
+func (o *Owner) dropInvoices(gone func(JInvoice) bool) bool {
+	// запись прежнего вида: один счёт
+	if o.Invoice != nil {
+		o.Invoices = append(o.Invoices, *o.Invoice)
+		o.Invoice = nil
+	}
+	kept := o.Invoices[:0]
+	for _, inv := range o.Invoices {
+		if !gone(inv) {
+			kept = append(kept, inv)
+		}
+	}
+	changed := len(kept) != len(o.Invoices)
+	o.Invoices = kept
+	return changed
+}
+
+// credit зачитывает оплаченный счёт: подписка продлевается на его срок от конца текущей (или от сейчас).
+func (j *Journal) credit(o *Owner, inv JInvoice) bool {
 	for _, id := range o.PaidIDs {
-		if id == invoice {
+		if id == inv.ID {
 			return false
 		}
 	}
+	plan, ok := j.cfg.plan(inv.Days)
+	if !ok {
+		// срок с тех пор убрали из настроек — счёт был выставлен на него, его и засчитываем
+		plan = Plan{Days: inv.Days}
+	}
 	now := j.ms()
-	o.PaidUntil = max(o.PaidUntil, now) + j.cfg.Period.Milliseconds()
-	o.PaidIDs = append(o.PaidIDs, invoice)
+	o.PaidUntil = max(o.PaidUntil, now) + int64(plan.Days)*dayMs
+	o.PaidIDs = append(o.PaidIDs, inv.ID)
 	if len(o.PaidIDs) > 50 {
 		o.PaidIDs = o.PaidIDs[len(o.PaidIDs)-50:]
 	}
 	o.Warned = 0
-	if o.Invoice != nil && o.Invoice.ID == invoice {
-		o.Invoice = nil
-	}
+	o.dropInvoices(func(x JInvoice) bool { return x.ID == inv.ID })
 	// загрузка, стоявшая без подписки, продолжается сразу
 	for _, a := range o.Accounts {
 		a.St.NextAt = min(a.St.NextAt, now)
@@ -564,10 +611,73 @@ func (j *Journal) credit(o *Owner, invoice int64) bool {
 	return true
 }
 
-// Pay возвращает ссылку на оплату: действующий счёт или новый.
-func (j *Journal) Pay(ctx context.Context, chat int64, l string) (string, error) {
+// trialOpen — можно ли чату включить пробный срок: оплата на сервере есть, подписки сейчас нет,
+// и с прошлого пробного срока прошло TrialEvery. Вызывается под блокировкой.
+func (j *Journal) trialOpen(chat int64) bool {
+	if j.cfg.Trial <= 0 || j.free(chat) {
+		return false
+	}
+	o := j.owners[chat]
+	if o == nil {
+		return len(j.owners) < j.cfg.MaxOwners
+	}
+	now := j.ms()
+	return o.PaidUntil <= now && (o.TrialAt == 0 || now-o.TrialAt >= j.cfg.TrialEvery.Milliseconds())
+}
+
+// StartTrial включает пробный срок. false — сейчас он недоступен.
+func (j *Journal) StartTrial(chat int64, l string) (until int64, ok bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if !j.trialOpen(chat) {
+		return 0, false
+	}
+	o, err := j.owner(chat, l)
+	if err != nil {
+		return 0, false
+	}
+	now := j.ms()
+	o.TrialAt, o.PaidUntil, o.Warned = now, now+j.cfg.Trial.Milliseconds(), 0
+	for _, a := range o.Accounts {
+		a.St.NextAt = min(a.St.NextAt, now)
+	}
+	j.dirty[chat] = true
+	j.kick()
+	return o.PaidUntil, true
+}
+
+// TrialOffer — предложение пробного срока в Telegram тем, кто не подписан. ok == false — предлагать нечего.
+func (j *Journal) TrialOffer(chat int64, l string) (Msg, bool) {
+	j.mu.Lock()
+	open := j.trialOpen(chat)
+	j.mu.Unlock()
+	if !open {
+		return Msg{}, false
+	}
+	days := int(j.cfg.Trial.Hours() / 24)
+	return Msg{Text: tr(l, "j_trial_offer", periodText(l, days), j.cfg.Slots, j.plansText(l)),
+		Rows: [][]Button{{{Text: tr(l, "b_trial", periodText(l, days)), Data: "/trial"}}}}, true
+}
+
+// BotTrial — ответ на /trial.
+func (j *Journal) BotTrial(chat int64, l string) Msg {
+	until, ok := j.StartTrial(chat, l)
+	if !ok {
+		m := j.BotStatus(chat, l)
+		m.Text = tr(l, "j_trial_no") + "\n\n" + m.Text
+		return m
+	}
+	return j.msg(l, tr(l, "j_trial_on", fmtDay(until)), false)
+}
+
+// Pay возвращает ссылку на оплату срока days (0 — основной): действующий счёт на этот срок или новый.
+func (j *Journal) Pay(ctx context.Context, chat int64, l string, days int) (string, error) {
 	if j.pay == nil || j.cfg.Free[chat] {
 		return "", errJNoPay
+	}
+	plan, ok := j.cfg.plan(days)
+	if !ok {
+		return "", errJNotFound
 	}
 	j.mu.Lock()
 	o, err := j.owner(chat, l)
@@ -575,15 +685,18 @@ func (j *Journal) Pay(ctx context.Context, chat int64, l string) (string, error)
 		j.mu.Unlock()
 		return "", err
 	}
-	if inv := o.Invoice; inv != nil && inv.Expires > j.ms()+60_000 {
-		j.mu.Unlock()
-		return inv.URL, nil
+	o.dropInvoices(func(JInvoice) bool { return false })
+	for _, inv := range o.Invoices {
+		if (inv.Days == plan.Days || (inv.Days == 0 && plan.Days == j.cfg.Plans()[0].Days)) && inv.Expires > j.ms()+60_000 {
+			j.mu.Unlock()
+			return inv.URL, nil
+		}
 	}
 	lng := o.Lang
 	j.mu.Unlock()
 
 	const ttl = time.Hour
-	inv, err := j.pay.CreateInvoice(ctx, j.cfg.Price, strconv.FormatInt(chat, 10), tr(lng, "j_invoice", int(j.cfg.Period.Hours()/24), j.cfg.Slots), int(ttl.Seconds()))
+	inv, err := j.pay.CreateInvoice(ctx, plan.Price, strconv.FormatInt(chat, 10), tr(lng, "j_invoice", periodText(lng, plan.Days), j.cfg.Slots), int(ttl.Seconds()))
 	if err != nil {
 		logf("журнал: счёт: %v", err)
 		return "", err
@@ -593,7 +706,7 @@ func (j *Journal) Pay(ctx context.Context, chat int64, l string) (string, error)
 	if o = j.owners[chat]; o == nil {
 		return "", errJNotFound
 	}
-	o.Invoice = &JInvoice{ID: inv.ID, URL: inv.URL, Expires: j.ms() + ttl.Milliseconds()}
+	o.Invoices = append(o.Invoices, JInvoice{ID: inv.ID, URL: inv.URL, Days: plan.Days, Expires: j.ms() + ttl.Milliseconds()})
 	j.dirty[chat] = true
 	return inv.URL, nil
 }
@@ -607,9 +720,12 @@ func (j *Journal) checkInvoices(ctx context.Context) {
 	var ids []int64
 	now := j.ms()
 	for _, o := range j.owners {
-		// просроченный счёт спрашиваем ещё немного: оплата могла пройти в последнюю секунду
-		if o.Invoice != nil && o.Invoice.Expires+120_000 > now {
-			ids = append(ids, o.Invoice.ID)
+		o.dropInvoices(func(JInvoice) bool { return false })
+		for _, inv := range o.Invoices {
+			// просроченный счёт спрашиваем ещё немного: оплата могла пройти в последнюю секунду
+			if inv.Expires+120_000 > now {
+				ids = append(ids, inv.ID)
+			}
 		}
 	}
 	j.mu.Unlock()
@@ -630,16 +746,22 @@ func (j *Journal) checkInvoices(ctx context.Context) {
 				continue
 			}
 			o := j.owners[chat]
-			// счёт засчитывается только тому, кому выставлен
-			if o == nil || o.Invoice == nil || o.Invoice.ID != inv.ID {
+			if o == nil {
 				continue
 			}
-			switch inv.Status {
-			case "paid":
-				j.credit(o, inv.ID)
-			case "expired":
-				o.Invoice = nil
-				j.dirty[chat] = true
+			// счёт засчитывается только тому, кому выставлен
+			for _, mine := range o.Invoices {
+				if mine.ID != inv.ID {
+					continue
+				}
+				switch inv.Status {
+				case "paid":
+					j.credit(o, mine)
+				case "expired":
+					o.dropInvoices(func(x JInvoice) bool { return x.ID == inv.ID })
+					j.dirty[chat] = true
+				}
+				break
 			}
 		}
 		j.mu.Unlock()
@@ -680,6 +802,8 @@ func viewOf(a *JAccount) AccountView {
 
 // JStatus — состояние подписки и счета владельца.
 type JStatus struct {
+	// Trial — сколько дней пробного срока можно включить сейчас; 0 — нельзя
+	Trial     int           `json:"trial"`
 	Active    bool          `json:"active"`
 	Free      bool          `json:"free"`
 	PaidUntil int64         `json:"paidUntil"`
@@ -692,10 +816,18 @@ func (j *Journal) Status(chat int64) JStatus {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	s := JStatus{Free: j.free(chat), Slots: j.cfg.Slots, Accounts: []AccountView{}}
+	if j.trialOpen(chat) {
+		s.Trial = int(j.cfg.Trial.Hours() / 24)
+	}
 	s.Active = s.Free
 	if o := j.owners[chat]; o != nil {
 		s.Active = j.active(o)
 		s.PaidUntil = o.PaidUntil
+		for _, inv := range o.Invoices {
+			if inv.Expires > j.ms() {
+				s.Invoice = inv.URL
+			}
+		}
 		if o.Invoice != nil && o.Invoice.Expires > j.ms() {
 			s.Invoice = o.Invoice.URL
 		}
@@ -892,11 +1024,57 @@ func (j *Journal) Data(chat int64, id string, gen, fillsFrom, fundingFrom int64)
 
 // ---------- бот ----------
 
+// periodText — срок словами: «30 дней», «6 месяцев».
+func periodText(l string, days int) string {
+	n, forms := days, [3]string{"день", "дня", "дней"}
+	en := [2]string{"day", "days"}
+	if days >= 60 && days%30 == 0 {
+		n, forms, en = days/30, [3]string{"месяц", "месяца", "месяцев"}, [2]string{"month", "months"}
+	}
+	if lang(l) == "en" {
+		if n == 1 {
+			return strconv.Itoa(n) + " " + en[0]
+		}
+		return strconv.Itoa(n) + " " + en[1]
+	}
+	form := forms[2]
+	if a, b := n%100, n%10; a < 10 || a > 20 {
+		if b == 1 {
+			form = forms[0]
+		} else if b >= 2 && b <= 4 {
+			form = forms[1]
+		}
+	}
+	return strconv.Itoa(n) + " " + form
+}
+
+// payRows — кнопки оплаты: по одной на срок.
+func (j *Journal) payRows(l string, renew bool) [][]Button {
+	key := "b_pay"
+	if renew {
+		key = "b_renew"
+	}
+	var rows [][]Button
+	for _, p := range j.cfg.Plans() {
+		rows = append(rows, []Button{{Text: tr(l, key, periodText(l, p.Days), p.Price), Data: "/pay " + strconv.Itoa(p.Days)}})
+	}
+	return rows
+}
+
+// plansText — «5 $ за 30 дней или 20 $ за 6 месяцев».
+func (j *Journal) plansText(l string) string {
+	var parts []string
+	for _, p := range j.cfg.Plans() {
+		parts = append(parts, tr(l, "j_plan", p.Price, periodText(l, p.Days)))
+	}
+	return strings.Join(parts, tr(l, "j_or"))
+}
+
 // msg — сообщение бота о подписке или ключах с кнопками: «оплатить» и «открыть журнал».
 func (j *Journal) msg(l, text string, pay bool) Msg {
 	m := Msg{Text: text}
 	if pay && j.pay != nil {
-		m.Rows = append(m.Rows, []Button{{Text: tr(l, "b_pay", j.cfg.Price), Data: "/pay"}})
+		m.Rows = append(m.Rows, j.payRows(l, true)...)
 	}
 	if j.cfg.JournalURL != "" {
 		m.Rows = append(m.Rows, []Button{{Text: tr(l, "b_open_journal"), URL: j.cfg.JournalURL}})
@@ -947,16 +1125,15 @@ func (j *Journal) BotStatus(chat int64, l string) Msg {
 	case s.PaidUntil > 0:
 		lines = append(lines, tr(l, "j_st_expired", fmtDay(s.PaidUntil)))
 	default:
-		lines = append(lines, tr(l, "j_st_none", j.cfg.Price, int(j.cfg.Period.Hours()/24), j.cfg.Slots))
+		lines = append(lines, tr(l, "j_st_none", j.plansText(l), j.cfg.Slots))
 	}
 	lines = append(lines, tr(l, "j_st_accounts", len(s.Accounts), s.Slots))
 	m := Msg{Text: strings.Join(lines, "\n")}
 	if !s.Free {
-		label := tr(l, "b_pay", j.cfg.Price)
-		if s.Active {
-			label = tr(l, "b_renew", j.cfg.Price)
+		if s.Trial > 0 {
+			m.Rows = append(m.Rows, []Button{{Text: tr(l, "b_trial", periodText(l, s.Trial)), Data: "/trial"}})
 		}
-		m.Rows = append(m.Rows, []Button{{Text: label, Data: "/pay"}})
+		m.Rows = append(m.Rows, j.payRows(l, s.Active)...)
 	}
 	if j.cfg.JournalURL != "" {
 		m.Rows = append(m.Rows, []Button{{Text: tr(l, "b_open_journal"), URL: j.cfg.JournalURL}})
@@ -965,18 +1142,24 @@ func (j *Journal) BotStatus(chat int64, l string) Msg {
 	return m
 }
 
-// BotPay — ответ на /pay: счёт с кнопкой оплаты.
-func (j *Journal) BotPay(ctx context.Context, chat int64, l string) Msg {
+// BotPay — ответ на /pay: счёт с кнопкой оплаты. days == 0 при нескольких сроках — сначала выбор срока.
+func (j *Journal) BotPay(ctx context.Context, chat int64, l string, days int) Msg {
 	back := []Button{{Text: tr(l, "b_menu"), Data: "/menu"}}
-	url, err := j.Pay(ctx, chat, l)
+	if days == 0 && len(j.cfg.Plans()) > 1 && j.pay != nil && !j.cfg.Free[chat] {
+		return Msg{Text: tr(l, "j_pick", j.plansText(l), j.cfg.Slots), Rows: append(j.payRows(l, false), back)}
+	}
+	plan, _ := j.cfg.plan(days)
+	url, err := j.Pay(ctx, chat, l, days)
 	switch {
 	case errors.Is(err, errJNoPay):
 		return Msg{Text: tr(l, "j_st_free"), Rows: [][]Button{back}}
+	case errors.Is(err, errJNotFound):
+		return Msg{Text: tr(l, "j_pick", j.plansText(l), j.cfg.Slots), Rows: append(j.payRows(l, false), back)}
 	case err != nil:
-		return Msg{Text: tr(l, "j_pay_fail"), Rows: [][]Button{{{Text: tr(l, "b_retry"), Data: "/pay"}}, back}}
+		return Msg{Text: tr(l, "j_pay_fail"), Rows: [][]Button{{{Text: tr(l, "b_retry"), Data: "/pay " + strconv.Itoa(days)}}, back}}
 	}
-	return Msg{Text: tr(l, "j_pay", j.cfg.Price, int(j.cfg.Period.Hours()/24), j.cfg.Slots),
-		Rows: [][]Button{{{Text: tr(l, "b_pay_open", j.cfg.Price), URL: url}}, back}}
+	return Msg{Text: tr(l, "j_pay", plan.Price, periodText(l, plan.Days), j.cfg.Slots),
+		Rows: [][]Button{{{Text: tr(l, "b_pay_open", plan.Price), URL: url}}, back}}
 }
 
 func (j *Journal) Stats() map[string]int {

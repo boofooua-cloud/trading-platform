@@ -117,7 +117,13 @@ and adds read-only keys on the journal's Accounts tab.
   and a lead trader's copy trading account. The exchanges do not expose copier/follower accounts over the API.
 - **What the server stores.** Fills and funding, in append-only files (about 120 bytes per fill). The server does not
   build trades or statistics: the journal does that itself, with the same code it uses with the extension.
-- **Subscription.** Bound to a Telegram chat: $5 for 30 days and up to 5 accounts by default. Payment is a Crypto Pay
+- **Subscription.** Bound to a Telegram chat: $5 for 30 days or $20 for 6 months by default, up to 5 accounts.
+  The period is picked with a button in the journal or in the bot; paid time is added to what is left.
+- **Trial.** 15 days free, once every six months, while there is no subscription. It is turned on with a button
+  in the journal or in the bot (never by itself). People connected to the bot who are not subscribed get an
+  offer message from the bot: at most once every six months, not sooner than a day after connecting, during the
+  day (UTC). Nothing is charged: without payment collection stops, as it does when a subscription ends.
+- **Payment.** A Crypto Pay
   invoice (@CryptoBot); the user picks the asset in the bot. No webhook is needed: the server polls the invoice.
   There is no auto-renewal: the bot reminds three days before the end and offers a renew button (or `/pay`). When the
   subscription ends, collection stops; keys and history are kept for `JOURNAL_KEEP_DAYS` more days and then deleted.
@@ -187,7 +193,9 @@ from the code, not load measurements.
 | `CRYPTOPAY_TOKEN` (`_FILE`) | — | Crypto Pay app token; without it collection is free |
 | `CRYPTOPAY_API` | `https://pay.crypt.bot` | Crypto Pay address (testnet: `https://testnet-pay.crypt.bot`) |
 | `JOURNAL_PRICE` / `JOURNAL_DAYS` / `JOURNAL_ACCOUNTS` | `5` / `30` / `5` | price in dollars, subscription length, number of accounts |
-| `JOURNAL_TRIAL_DAYS` | `0` | free trial for a new chat |
+| `JOURNAL_PRICE_6M` | `20` | price of six months; `off` removes this period |
+| `JOURNAL_TRIAL_DAYS` | `15` | free trial; `0` turns it off |
+| `JOURNAL_TRIAL_EVERY_DAYS` | `180` | how often one chat can take the trial |
 | `JOURNAL_FREE` | — | Telegram chat ids with free access, comma-separated |
 | `JOURNAL_IPS` | — | the server's public IP addresses: the journal shows them for key binding |
 | `JOURNAL_INTERVAL_MIN` | `15` | how often an account is updated |
@@ -218,14 +226,15 @@ Trade collection for the journal (the same device key; the device must be linked
 |---|---|
 | `GET /v1/journal/info` | no key: `{on, pay, price, days, slots, trial, key, ips}`; `key` is the public key for encrypting an exchange key |
 | `GET /v1/journal` | `{telegram, active, free, paidUntil, slots, invoice, accounts}` |
-| `POST /v1/journal/pay` | an invoice `{url}` |
+| `POST /v1/journal/trial` | turn the trial on `{paidUntil}`; 409 means it is not available now |
+| `POST /v1/journal/pay` `{days}` | an invoice for a period `{url}`; periods are in `plans` from `info` |
 | `POST /v1/journal/accounts` `{exchange, kind, label, box, depthDays}` | add an account; `kind`: `live`, `demo`, `copy`; `box` is the encrypted key and secret; 422 means the exchange rejected the key |
 | `PATCH`, `DELETE /v1/journal/accounts/{id}` | rename; remove the account with its key and history |
 | `POST /v1/journal/accounts/{id}/refresh` | update now |
 | `GET /v1/journal/accounts/{id}/data?gen=&f=&u=` | fills and funding from the positions the journal has already fetched up to |
 | `DELETE /v1/journal` | remove all accounts with keys and history |
 
-In `POST /v1/link` the field `for: "journal"` switches the bot's reply to the journal one. Bot commands: `/journal`, `/pay`.
+In `POST /v1/link` the field `for: "journal"` switches the bot's reply to the journal one. Bot commands: `/journal`, `/pay`, `/trial`.
 
 An alert: `{id, exchange: binance|bybit, market: spot|futures, symbol, price, dir: up|down, armed}`.
 `armed` is when the alert was turned on (re-armed or moved means a new alert).

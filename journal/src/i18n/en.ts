@@ -121,8 +121,12 @@ const EN: Record<string, string> = {
   'Сделки и пометки этого счёта будут удалены из журнала на всех ваших устройствах. Ключ в расширении останется — удалите его там отдельно.':
     'This account’s trades and notes will be removed from the journal on all your devices. The key stays in the extension — delete it there separately.',
   'При подключении нового счёта загружать историю за': 'When a new account is connected, load history for',
-  'Binance отдаёт историю фьючерсов только за последние 3 месяца, Bybit — за 2 года. Всё загруженное остаётся в журнале навсегда.':
-    'Binance serves futures history for the last 3 months only, Bybit for 2 years. Everything loaded stays in the journal for good.',
+  'Binance отдаёт историю фьючерсов только за последние 3 месяца, Bybit — за 2 года. Глубину подключённого счёта можно поменять в его строке: если увеличить, недостающая часть догрузится. Всё загруженное остаётся в журнале навсегда.':
+    'Binance serves futures history for the last 3 months only, Bybit for 2 years. A connected account’s depth can be changed in its row: if you increase it, the missing part is loaded. Everything loaded stays in the journal for good.',
+  'всю доступную': 'everything available',
+  'история с {date}': 'history since {date}',
+  'Глубина истории счёта': 'Account history depth',
+  'Сколько истории держать в журнале. Если увеличить — недостающая часть догрузится с биржи.': 'How much history to keep in the journal. Increase it and the missing part is loaded from the exchange.',
   'Телефон и другие устройства': 'Phone and other devices',
   'Сделки и пометки можно видеть на телефоне. Данные шифруются на устройстве, ключи бирж не передаются.': 'See your trades and notes on your phone. Data is encrypted on the device; exchange keys are never sent.',
   'Подключить устройство': 'Connect a device',
@@ -663,7 +667,6 @@ const EN: Record<string, string> = {
   'итог {v}': 'total {v}',
 
   // сбор сделок на сервере
-  '{price} $ за {days}, до {slots}': '${price} for {days}, up to {slots}',
   'Основной': 'Main',
   'Демо-торговля': 'Demo trading',
   'Копитрейдинг (ведущий)': 'Copy trading (lead trader)',
@@ -684,7 +687,6 @@ const EN: Record<string, string> = {
   'Сервер ответил ошибкой. Попробуйте ещё раз.': 'The server returned an error. Please try again.',
   'Сбор сделок на сервере': 'Server-side trade collection',
   'Вместо расширения историю может собирать сервер: круглосуточно, без открытого браузера, и сделки видны сразу на всех ваших устройствах. Вы отдаёте серверу ключ только для чтения — торговать или выводить средства им нельзя.': 'A server can collect your history instead of the extension: around the clock, with no browser open, and your trades show up on all your devices. You give the server a read-only key, which cannot trade or withdraw.',
-  'Первые {days} — бесплатно.': 'The first {days} are free.',
   'Нажмите Start в боте': 'Press Start in the bot',
   'Бот открылся в Telegram. После Start журнал подключится сам.': 'The bot opened in Telegram. After Start the journal connects by itself.',
   'Открыть бота ещё раз': 'Open the bot again',
@@ -697,8 +699,6 @@ const EN: Record<string, string> = {
   'Новые сделки не загружаются. Уже собранное остаётся в журнале; ключи и история на сервере хранятся ещё какое-то время и затем удаляются.': 'New trades are not loaded. What is already collected stays in the journal; the keys and history on the server are kept for a while and then deleted.',
   'Telegram подключён': 'Telegram connected',
   'Осталось оплатить подписку — криптовалютой, в Crypto Bot прямо в Telegram.': 'What is left is to pay for the subscription, with crypto, in Crypto Bot right inside Telegram.',
-  'Продлить': 'Renew',
-  'Оплатить {price} $': 'Pay ${price}',
   'Жду оплату счёта в Crypto Bot. Подписка включится сама через несколько секунд после оплаты.': 'Waiting for the invoice to be paid in Crypto Bot. The subscription turns on by itself a few seconds after payment.',
   'Открыть счёт ещё раз': 'Open the invoice again',
   'Занято счетов: {n} из {m}': 'Accounts in use: {n} of {m}',
@@ -796,7 +796,8 @@ const EN: Record<string, string> = {
   'В «Заметках» — план на неделю, правила входа, разборы ошибок. У заметки есть дата, а по тексту работает поиск.': 'Notes hold your weekly plan, entry rules and reviews of mistakes. A note has a date, and search works across the text.',
   'Ключи бирж хранит расширение-мост на вашем компьютере. Оно принимает только ключи «только чтение», а сайт журнала их не видит.': 'Exchange keys are kept by the bridge extension on your computer. It accepts read-only keys only, and the journal site never sees them.',
   'Круглая стрелка в шапке сразу запрашивает свежие сделки с бирж.': 'The round arrow in the header requests fresh trades from the exchanges right away.',
-  'Binance отдаёт историю фьючерсов за последние 3 месяца, Bybit — за 2 года. Сколько загружать для нового счёта, задаётся на вкладке «Счета».': 'Binance returns futures history for the last 3 months, Bybit for 2 years. How much to load for a new account is set on the Accounts tab.',
+  'Binance отдаёт историю фьючерсов за последние 3 месяца, Bybit — за 2 года. На вкладке «Счета» глубину можно выбрать для каждого счёта, вплоть до всей доступной: недостающее догрузится.':
+    'Binance returns futures history for the last 3 months, Bybit for 2 years. On the Accounts tab you can pick the depth for each account, up to everything available: the missing part is loaded automatically.',
   'Без привязки к IP ключ Bybit действует 3 месяца. На вкладке «Счета» видна дата, когда он истекает.': 'Without an IP binding a Bybit key is valid for 3 months. The Accounts tab shows the date it expires.',
   'Включите синхронизацию — и сделки с пометками появятся на телефоне. Расширение там не нужно, ключи бирж не передаются.': 'Turn on sync and your trades with their marks appear on the phone. No extension is needed there, and exchange keys are never sent.',
   'Код синхронизации общий с tvx: устройство, уже подключённое там, получит и журнал.': 'The sync code is shared with tvx: a device already connected there gets the journal too.',
@@ -846,6 +847,22 @@ const EN: Record<string, string> = {
   'Запись журнала тестов': 'Test journal entry',
   'Что проверяли и что получилось': 'What you tested and how it went',
   'Удалить запись': 'Delete the entry',
+  'от {price} $ за {days}, до {slots}': 'from ${price} for {days}, up to {slots}',
+  'Подписка: {plans}. Оплата криптовалютой в Telegram, счетов — до {slots}.': 'Subscription: {plans}. Pay with crypto in Telegram, up to {slots} accounts.',
+  '{price} $ за {period}': '${price} for {period}',
+  '{period} за {price} $': '{period} for ${price}',
+  ' или ': ' or ',
+  'Продлить:': 'Renew:',
+  'Оплатить:': 'Pay:',
+  'Бесплатно: расширение для браузера': 'Free: the browser extension',
+  'Собирать сделки можно и бесплатно': 'You can also collect trades for free',
+  'Расширение-мост делает то же на вашем компьютере: ключи остаются у вас, но сделки загружаются, только пока открыт браузер, а установка — вручную.': 'The bridge extension does the same on your computer: the keys stay with you, but trades load only while the browser is open, and you install it by hand.',
+  'Настроить бесплатно': 'Set up for free',
+  'Сначала можно попробовать: {days} бесплатно.': 'You can try it first: {days} free.',
+  'Попробовать {days} бесплатно': 'Try {days} free',
+  'Пробный срок доступен раз в полгода. Ничего не спишется само: не оплатите — сбор просто остановится.': "The trial is available once every six months. Nothing is charged automatically: if you don't pay, collection simply stops.",
+  'Пробный срок сейчас недоступен: он уже использован в последние полгода.': 'The trial is not available right now: it was already used in the last six months.',
+  'Начните с пробного срока или сразу оплатите подписку — криптовалютой, в Crypto Bot прямо в Telegram.': 'Start with the trial or pay for the subscription right away, with crypto, in Crypto Bot right inside Telegram.',
 }
 
 export default EN

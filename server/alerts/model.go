@@ -113,7 +113,9 @@ type User struct {
 	Created int64    `json:"created"`
 	Seen    int64    `json:"seen"`
 	// Thanked — когда чату последний раз писали «спасибо» с предложением поддержать проект
-	Thanked int64             `json:"thanked,omitempty"`
+	Thanked int64 `json:"thanked,omitempty"`
+	// Offered — когда чату последний раз предлагали пробный срок сбора сделок
+	Offered int64             `json:"offered,omitempty"`
 	Alerts  map[string]*Alert `json:"alerts"`
 	Fired   map[string]Fired  `json:"fired"`
 }

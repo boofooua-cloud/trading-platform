@@ -713,7 +713,7 @@ func TestJournalSubscription(t *testing.T) {
 	if _, err := r.j.AddAccount(ctx, 7, "ru", "bybit", kindLive, "", bbCreds, 30); err != errJInactive {
 		t.Fatalf("без подписки: %v", err)
 	}
-	url, err := r.j.Pay(ctx, 7, "ru")
+	url, err := r.j.Pay(ctx, 7, "ru", 0)
 	if err != nil || !strings.HasPrefix(url, "https://t.me/") {
 		t.Fatalf("счёт: %v %s", err, url)
 	}
@@ -722,7 +722,7 @@ func TestJournalSubscription(t *testing.T) {
 		t.Fatalf("запрос счёта: %v", req)
 	}
 	// повторный запрос отдаёт тот же счёт
-	if again, _ := r.j.Pay(ctx, 7, "ru"); again != url || len(r.pay.created) != 1 {
+	if again, _ := r.j.Pay(ctx, 7, "ru", 0); again != url || len(r.pay.created) != 1 {
 		t.Fatal("выставлен второй счёт при действующем первом")
 	}
 	r.j.checkInvoices(ctx)
@@ -758,7 +758,7 @@ func TestJournalSubscription(t *testing.T) {
 	if msgs := r.bot.all(); !strings.Contains(msgs[len(msgs)-1], "заканчивается") {
 		t.Fatalf("напоминание: %v", msgs)
 	}
-	if _, err := r.j.Pay(ctx, 7, "ru"); err != nil {
+	if _, err := r.j.Pay(ctx, 7, "ru", 0); err != nil {
 		t.Fatal(err)
 	}
 	r.pay.set(2, "paid")
@@ -800,24 +800,70 @@ func TestJournalSubscription(t *testing.T) {
 	}
 }
 
+// Запись, сделанная до появления сроков (один счёт в поле invoice), читается и оплачивается.
+func TestJournalLegacyInvoice(t *testing.T) {
+	r := newJRig(t, true)
+	r.pay.invoices[5] = &cpInvoice{ID: 5, Status: "paid", Payload: "7"}
+	r.start(map[int64]*Owner{7: {Chat: 7, Lang: "ru", Invoice: &JInvoice{ID: 5, URL: "https://t.me/x", Expires: r.now.Add(time.Hour).UnixMilli()}}})
+	r.j.checkInvoices(context.Background())
+	if s := r.j.Status(7); !s.Active || s.PaidUntil != r.now.Add(30*24*time.Hour).UnixMilli() {
+		t.Fatalf("старый счёт: %+v", s)
+	}
+	if periodText("ru", 30) != "30 дней" || periodText("ru", 180) != "6 месяцев" || periodText("ru", 60) != "2 месяца" || periodText("en", 180) != "6 months" || periodText("ru", 21) != "21 день" {
+		t.Fatal("срок словами")
+	}
+}
+
 func TestJournalFreeAndTrial(t *testing.T) {
 	r := newJRig(t, true)
 	r.cfg.Free[5] = true
-	r.cfg.Trial = 7 * 24 * time.Hour
+	r.cfg.Trial, r.cfg.TrialEvery = 7*24*time.Hour, 180*24*time.Hour
 	r.start(map[int64]*Owner{})
 	ctx := context.Background()
 	if _, err := r.j.AddAccount(ctx, 5, "ru", "bybit", kindLive, "", bbCreds, 30); err != nil {
 		t.Fatalf("бесплатный чат: %v", err)
 	}
-	if _, err := r.j.Pay(ctx, 5, "ru"); err != errJNoPay {
+	if _, err := r.j.Pay(ctx, 5, "ru", 0); err != errJNoPay {
 		t.Fatalf("счёт бесплатному чату: %v", err)
 	}
-	// пробный срок у нового чата
-	if _, err := r.j.AddAccount(ctx, 6, "ru", "bybit", kindLive, "", bbCreds, 30); err != nil {
-		t.Fatalf("пробный срок: %v", err)
+	// пробный срок: сам не включается, его включает пользователь
+	if _, err := r.j.AddAccount(ctx, 6, "ru", "bybit", kindLive, "", bbCreds, 30); err != errJInactive {
+		t.Fatalf("без пробного срока: %v", err)
 	}
-	if s := r.j.Status(6); !s.Active || s.Free || s.PaidUntil != r.now.Add(7*24*time.Hour).UnixMilli() {
-		t.Fatalf("пробный срок: %+v", s)
+	if s := r.j.Status(6); s.Trial != 7 || s.Active {
+		t.Fatalf("пробный срок доступен: %+v", s)
+	}
+	if r.j.Status(5).Trial != 0 {
+		t.Fatal("пробный срок предложен бесплатному чату")
+	}
+	until, ok := r.j.StartTrial(6, "ru")
+	if !ok || until != r.now.Add(7*24*time.Hour).UnixMilli() {
+		t.Fatalf("включение пробного срока: %v %d", ok, until)
+	}
+	if _, err := r.j.AddAccount(ctx, 6, "ru", "bybit", kindLive, "", bbCreds, 30); err != nil {
+		t.Fatalf("счёт на пробном сроке: %v", err)
+	}
+	if s := r.j.Status(6); !s.Active || s.Free || s.Trial != 0 {
+		t.Fatalf("на пробном сроке: %+v", s)
+	}
+	// второй раз подряд нельзя — ни во время срока, ни сразу после
+	if _, ok := r.j.StartTrial(6, "ru"); ok {
+		t.Fatal("пробный срок включён повторно")
+	}
+	r.now = r.now.Add(20 * 24 * time.Hour)
+	if _, ok := r.j.StartTrial(6, "ru"); ok || r.j.Status(6).Trial != 0 {
+		t.Fatal("пробный срок включён второй раз за полгода")
+	}
+	if _, ok := r.j.TrialOffer(6, "ru"); ok {
+		t.Fatal("пробный срок предложен раньше чем через полгода")
+	}
+	// через полгода после прошлого — снова можно, если подписки нет
+	r.now = r.now.Add(170 * 24 * time.Hour)
+	if m, ok := r.j.TrialOffer(6, "ru"); !ok || !strings.Contains(m.Text, "7 дней бесплатно") || m.Rows[0][0].Data != "/trial" {
+		t.Fatalf("предложение через полгода: %v %+v", ok, m)
+	}
+	if _, ok := r.j.StartTrial(6, "ru"); !ok {
+		t.Fatal("через полгода пробный срок не включился")
 	}
 }
 
