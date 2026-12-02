@@ -23,7 +23,11 @@ jobs:
 
       - run: npm ci
       - run: npm test
+      # адрес сервера уведомлений в Telegram — переменная репозитория ALERTS_URL (Settings → Secrets and
+      # variables → Actions → Variables); нет переменной — в терминале остаётся только «Свой сервер»
       - run: npm run build
+        env:
+          VITE_ALERTS_URL: ${{ vars.ALERTS_URL }}
 
       - name: Передать сборку на публикацию
         if: github.ref_name == github.event.repository.default_branch || github.event_name == 'workflow_dispatch'
@@ -31,8 +35,23 @@ jobs:
         with:
           path: dist
 
+  # сервер уведомлений в Telegram (server/alerts) — отдельная программа на Go
+  alerts-server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server/alerts
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/alerts/go.mod
+          cache-dependency-path: server/alerts/go.sum
+      - run: go vet ./...
+      - run: go test -race ./...
+
   deploy:
-    needs: build
+    needs: [build, alerts-server]
     if: github.ref_name == github.event.repository.default_branch || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:

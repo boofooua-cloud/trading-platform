@@ -1,0 +1,25 @@
+# Пример запуска. Скопируйте в compose.yml, рядом положите .env (см. .env.example):
+#   docker compose up -d --build
+services:
+  alerts:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - alerts-data:/data
+    # Порт открыт только на этой машине: наружу сервер выставляет HTTPS-прокси или туннель (см. README)
+    ports:
+      - "127.0.0.1:8080:8080"
+    # Изоляция: только чтение, без привилегий, с ограничением памяти, процессора и числа процессов
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+volumes:
+  alerts-data:

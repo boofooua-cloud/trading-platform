@@ -5,6 +5,8 @@ import { EXCHANGE_NAMES, MARKET_NAMES, symbolKey } from '../types'
 import { app, activePane, setSymbol } from '../stores/app'
 import { tickers, useTickers } from '../stores/tickers'
 import Dropdown from './Dropdown.vue'
+import TelegramDialog from './TelegramDialog.vue'
+import { errorText, rejectText, serverUrl, telegram, telegramOn } from '../stores/telegram'
 import {
   alerts,
   addAlert,
@@ -83,6 +85,8 @@ function removeAll() {
   if (confirm(t('Удалить все оповещения ({n})?', { n: alerts.length }))) clearAllAlerts()
 }
 
+const tgOpen = ref(false)
+
 const fmt = (a: (typeof alerts)[number]) => fmtPrice(a.price, precisionOf(symbolKey(a.ref), a.price))
 const time = (ms: number) => new Date(ms).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 </script>
@@ -98,8 +102,17 @@ const time = (ms: number) => new Date(ms).toLocaleString(locale(), { day: '2-dig
       <p v-if="notifySupported && permission === 'default'" class="hint">
         <button type="button" class="link" @click="allow">{{ t('Разрешить уведомления') }}</button>{{ t(', чтобы получать их, когда вкладка в фоне.') }}
       </p>
-      <p v-else-if="permission === 'denied'" class="hint muted">{{ t('Уведомления браузера выключены — сигнал придёт только в открытом приложении.') }}</p>
+      <p v-else-if="permission === 'denied' && !telegramOn" class="hint muted">{{ t('Уведомления браузера выключены — сигнал придёт только в открытом приложении.') }}</p>
+      <p v-if="telegramOn" class="hint tg-line">
+        <button type="button" class="link-plain" @click="tgOpen = true">
+          <Icon name="bellRing" :size="14" />{{ t('Telegram: подключено') }}<span v-if="telegram.error" class="down"> · {{ errorText(telegram.error) }}</span>
+        </button>
+      </p>
+      <p v-else-if="serverUrl" class="hint">
+        <button type="button" class="link" @click="tgOpen = true">{{ t('Получать оповещения в Telegram') }}</button>{{ t(' — даже когда терминал закрыт.') }}
+      </p>
     </form>
+    <TelegramDialog v-if="tgOpen" @close="tgOpen = false" />
 
     <div v-if="alerts.length" class="al-bar">
       <span class="muted">{{ t('ждут {waiting} · сработали {done}', { waiting: waitingAlerts, done: doneAlerts }) }}</span>
@@ -113,6 +126,7 @@ const time = (ms: number) => new Date(ms).toLocaleString(locale(), { day: '2-dig
           <button class="menu-item" :disabled="!unreadAlerts" @click="markAllRead(), close()"><Icon name="checkAll" :size="16" />{{ t('Прочитать все') }}</button>
           <button class="menu-item" :disabled="!doneAlerts" @click="rearmDone(lastOf), close()"><Icon name="bell" :size="16" />{{ t('Включить сработавшие снова') }}</button>
           <button class="menu-item" :disabled="!doneAlerts" @click="clearDone(), close()"><Icon name="trash" :size="16" />{{ t('Удалить сработавшие') }}</button>
+          <button class="menu-item" @click="(tgOpen = true), close()"><Icon name="bellRing" :size="16" />{{ t('Уведомления в Telegram') }}</button>
           <div class="menu-sep" />
           <button class="menu-item" @click="removeAll(), close()"><Icon name="trash" :size="16" />{{ t('Удалить все') }}</button>
         </template>
@@ -128,7 +142,10 @@ const time = (ms: number) => new Date(ms).toLocaleString(locale(), { day: '2-dig
             <span class="tag" :class="a.ref.exchange">{{ EXCHANGE_NAMES[a.ref.exchange] }} · {{ MARKET_NAMES[a.ref.market] }}</span>
           </span>
           <span :class="a.dir === 'up' ? 'up' : 'down'">{{ a.dir === 'up' ? '≥' : '≤' }} {{ fmt(a) }}</span>
-          <span class="muted status">{{ a.active ? t('Ждёт') : t('Сработало {time}', { time: a.triggeredAt ? time(a.triggeredAt) : '' }) }}</span>
+          <span class="muted status"
+            >{{ a.active ? t('Ждёт') : t('Сработало {time}', { time: a.triggeredAt ? time(a.triggeredAt) : '' }) }}
+            <span v-if="a.active && telegramOn && telegram.rejected[a.id]" class="down" :title="rejectText(telegram.rejected[a.id])">· {{ t('не в Telegram') }}</span></span
+          >
         </button>
         <button v-if="!a.active && !a.read" class="btn sm" :title="t('Отметить прочитанным')" @click="a.read = true"><Icon name="check" :size="16" /></button>
         <button v-if="!a.active" class="btn sm" :title="t('Включить снова')" @click="rearmAlert(a, lastOf(a))"><Icon name="bell" :size="16" /></button>
@@ -169,6 +186,15 @@ const time = (ms: number) => new Date(ms).toLocaleString(locale(), { day: '2-dig
 .link {
   color: var(--accent);
   text-decoration: underline;
+}
+.link-plain {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+}
+.link-plain:hover {
+  color: var(--text);
 }
 .al-list {
   flex: 1;

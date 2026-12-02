@@ -1,0 +1,615 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Notifier отправляет сообщение в чат Telegram (через очередь с ограничением скорости).
+type Notifier interface{ Send(chat int64, text string) }
+
+// Subscriber получает полный список монет, по которым нужны цены, для каждого рынка.
+type Subscriber interface {
+	Want(v Venue, syms map[string]bool)
+}
+
+// Validator знает, какие монеты есть на бирже. Если список ещё не загружен — пропускает любые.
+type Validator interface{ Known(k SymKey) bool }
+
+const (
+	firedKeep     = 7 * 24 * time.Hour // сколько помнить сработавшие
+	tombKeep      = 7 * 24 * time.Hour // сколько помнить удалённые (для других устройств того же чата)
+	clientFresh   = 15 * time.Minute   // сработавшее в терминале шлём в Telegram, только если это было недавно
+	dedupeKeep    = time.Hour          // одно и то же оповещение в один чат дважды не шлём
+	linkTTL       = 30 * time.Minute   // ссылка подключения действует полчаса
+	maxPending    = 5000
+	devicesInChat = 10
+	userIdle      = 180 * 24 * time.Hour // устройство без оповещений, не заходившее полгода, забываем
+)
+
+// Engine владеет всем состоянием и работает в одной горутине: без блокировок и гонок.
+// HTTP и Telegram передают ему работу через Do, цены приходят в канал Ticks.
+type Engine struct {
+	cfg    Config
+	store  *Store
+	notify Notifier
+	subs   Subscriber
+	valid  Validator
+	now    func() time.Time
+
+	users   map[string]*User
+	byChat  map[int64]map[string]*User
+	index   map[SymKey]map[*Alert]*User
+	pending map[string]*pending // код из ссылки → ожидающее подключение
+	tombs   map[string]int64    // chat|id|версия → до какого времени помнить
+	sent    map[string]int64    // chat|id|версия → когда отправили
+	dirty   map[string]bool
+	gone    map[string]bool // удалённые устройства: стереть файлы
+	want    bool            // изменился список нужных монет
+
+	calls chan func()
+	Ticks chan Tick
+}
+
+type pending struct {
+	key  string
+	lang string
+	exp  int64
+}
+
+func NewEngine(cfg Config, store *Store, users map[string]*User, n Notifier, s Subscriber, v Validator) *Engine {
+	e := &Engine{
+		cfg: cfg, store: store, notify: n, subs: s, valid: v, now: time.Now,
+		users: map[string]*User{}, byChat: map[int64]map[string]*User{}, index: map[SymKey]map[*Alert]*User{},
+		pending: map[string]*pending{}, tombs: map[string]int64{}, sent: map[string]int64{},
+		dirty: map[string]bool{}, gone: map[string]bool{}, want: true,
+		calls: make(chan func(), 64), Ticks: make(chan Tick, 4096),
+	}
+	for _, u := range users {
+		e.addUser(u)
+		for _, a := range u.Alerts {
+			e.watch(u, a)
+		}
+	}
+	return e
+}
+
+func (e *Engine) ms() int64 { return e.now().UnixMilli() }
+
+// Run — главный цикл. Раз в секунду сохраняет изменения и обновляет подписки на цены.
+func (e *Engine) Run(ctx context.Context) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	n := 0
+	for {
+		select {
+		case <-ctx.Done():
+			e.flush()
+			return
+		case f := <-e.calls:
+			f()
+		case tk := <-e.Ticks:
+			e.OnTick(tk)
+		case <-t.C:
+			e.flush()
+			if n++; n%30 == 0 {
+				_ = e.store.SetAlive(e.ms())
+			}
+			if n%3600 == 0 {
+				e.cleanup()
+			}
+		}
+	}
+}
+
+// Do выполняет f в горутине движка и ждёт завершения.
+func (e *Engine) Do(f func()) {
+	done := make(chan struct{})
+	e.calls <- func() { f(); close(done) }
+	<-done
+}
+
+func (e *Engine) flush() {
+	for key := range e.gone {
+		if err := e.store.Delete(key); err != nil {
+			logf("удаление %s: %v", key[:8], err)
+		}
+		delete(e.gone, key)
+	}
+	for key := range e.dirty {
+		if u := e.users[key]; u != nil {
+			if err := e.store.Save(u); err != nil {
+				logf("запись %s: %v", key[:8], err)
+				continue
+			}
+		}
+		delete(e.dirty, key)
+	}
+	if e.want {
+		e.want = false
+		per := map[Venue]map[string]bool{}
+		for _, v := range Venues {
+			per[v] = map[string]bool{}
+		}
+		for k := range e.index {
+			per[k.Venue][k.Symbol] = true
+		}
+		for v, syms := range per {
+			e.subs.Want(v, syms)
+		}
+	}
+}
+
+func (e *Engine) cleanup() {
+	now := e.ms()
+	for k, exp := range e.tombs {
+		if exp < now {
+			delete(e.tombs, k)
+		}
+	}
+	for k, at := range e.sent {
+		if at+dedupeKeep.Milliseconds() < now {
+			delete(e.sent, k)
+		}
+	}
+	for code, p := range e.pending {
+		if p.exp < now {
+			delete(e.pending, code)
+		}
+	}
+	for _, u := range e.users {
+		e.pruneFired(u)
+		if len(u.Alerts) == 0 && u.Seen+userIdle.Milliseconds() < now {
+			e.removeUser(u)
+		}
+	}
+}
+
+// ---------- устройства ----------
+
+func newSecret(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func HashToken(token string) string {
+	h := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(h[:])
+}
+
+func (e *Engine) addUser(u *User) {
+	e.users[u.Key] = u
+	if e.byChat[u.Chat] == nil {
+		e.byChat[u.Chat] = map[string]*User{}
+	}
+	e.byChat[u.Chat][u.Key] = u
+}
+
+func (e *Engine) removeUser(u *User) {
+	for _, a := range u.Alerts {
+		e.unwatch(a)
+	}
+	delete(e.users, u.Key)
+	if m := e.byChat[u.Chat]; m != nil {
+		delete(m, u.Key)
+		if len(m) == 0 {
+			delete(e.byChat, u.Chat)
+		}
+	}
+	delete(e.dirty, u.Key)
+	e.gone[u.Key] = true
+}
+
+var ErrFull = errors.New("full")
+
+// NewLink создаёт ключ доступа и код для ссылки t.me/<бот>?start=<код>. Ключ начинает работать,
+// когда пользователь нажмёт Start в боте.
+func (e *Engine) NewLink(l string) (token, code string, err error) {
+	if len(e.pending) >= maxPending {
+		e.cleanup()
+		if len(e.pending) >= maxPending {
+			return "", "", ErrFull
+		}
+	}
+	token = newSecret(32)
+	code = newSecret(18)
+	e.pending[code] = &pending{key: HashToken(token), lang: lang(l), exp: e.ms() + linkTTL.Milliseconds()}
+	return token, code, nil
+}
+
+// Start — пользователь нажал Start в боте (с кодом из ссылки или без него). Возвращает ответ бота.
+func (e *Engine) Start(chat int64, code, tgLang string) string {
+	p := e.pending[code]
+	if code == "" {
+		if len(e.byChat[chat]) > 0 {
+			return tr(e.chatLang(chat, tgLang), "help")
+		}
+		return tr(tgLang, "hello")
+	}
+	if p == nil || p.exp < e.ms() {
+		delete(e.pending, code)
+		return tr(tgLang, "link_bad")
+	}
+	delete(e.pending, code)
+	if u := e.users[p.key]; u != nil {
+		return tr(u.Lang, "linked")
+	}
+	if len(e.users) >= e.cfg.MaxUsers {
+		return tr(p.lang, "full")
+	}
+	// не больше devicesInChat устройств на чат: самое давнее отключаем
+	if m := e.byChat[chat]; len(m) >= devicesInChat {
+		var old *User
+		for _, u := range m {
+			if old == nil || u.Seen < old.Seen {
+				old = u
+			}
+		}
+		e.removeUser(old)
+	}
+	now := e.ms()
+	u := &User{Key: p.key, Chat: chat, Lang: p.lang, Created: now, Seen: now, Alerts: map[string]*Alert{}, Fired: map[string]Fired{}}
+	e.addUser(u)
+	e.dirty[u.Key] = true
+	return tr(u.Lang, "linked")
+}
+
+func (e *Engine) chatLang(chat int64, def string) string {
+	for _, u := range e.byChat[chat] {
+		return u.Lang
+	}
+	return lang(def)
+}
+
+// Status — для терминала: подключено ли устройство.
+type Status struct {
+	Linked bool `json:"linked"`
+	Alerts int  `json:"alerts"`
+	Max    int  `json:"max"`
+}
+
+// Me: nil — ключ неизвестен (и не ждёт подключения).
+func (e *Engine) Me(key string) *Status {
+	if u := e.users[key]; u != nil {
+		return &Status{Linked: true, Alerts: len(u.Alerts), Max: e.cfg.MaxAlerts}
+	}
+	for _, p := range e.pending {
+		if p.key == key && p.exp >= e.ms() {
+			return &Status{Linked: false, Max: e.cfg.MaxAlerts}
+		}
+	}
+	return nil
+}
+
+func (e *Engine) Unlink(key string) bool {
+	u := e.users[key]
+	if u == nil {
+		return false
+	}
+	e.removeUser(u)
+	e.notify.Send(u.Chat, tr(u.Lang, "unlinked"))
+	return true
+}
+
+func (e *Engine) Test(key string) bool {
+	u := e.users[key]
+	if u == nil {
+		return false
+	}
+	e.notify.Send(u.Chat, tr(u.Lang, "test"))
+	return true
+}
+
+// Stop — /stop в боте или бот заблокирован: отключаем все устройства чата.
+func (e *Engine) Stop(chat int64, tgLang string) string {
+	m := e.byChat[chat]
+	if len(m) == 0 {
+		return tr(tgLang, "not_linked")
+	}
+	l := e.chatLang(chat, tgLang)
+	for _, u := range m {
+		e.removeUser(u)
+	}
+	return tr(l, "stopped")
+}
+
+// List — /list в боте: активные оповещения всех устройств чата (одинаковые — один раз).
+func (e *Engine) List(chat int64, tgLang string) string {
+	l := e.chatLang(chat, tgLang)
+	seen := map[string]*Alert{}
+	for _, u := range e.byChat[chat] {
+		for _, a := range u.Alerts {
+			seen[versionKey(chat, a.ID, a.Price, a.Dir, a.Armed)] = a
+		}
+	}
+	if len(seen) == 0 {
+		if len(e.byChat[chat]) == 0 {
+			return tr(tgLang, "not_linked")
+		}
+		return tr(l, "none")
+	}
+	list := make([]*Alert, 0, len(seen))
+	for _, a := range seen {
+		list = append(list, a)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].Symbol != list[j].Symbol {
+			return list[i].Symbol < list[j].Symbol
+		}
+		return list[i].Price < list[j].Price
+	})
+	lines := []string{tr(l, "list", len(list))}
+	for i, a := range list {
+		if i == 50 {
+			lines = append(lines, tr(l, "more", len(list)-50))
+			break
+		}
+		sign := "≥"
+		if a.Dir == "down" {
+			sign = "≤"
+		}
+		lines = append(lines, fmt.Sprintf("%s %s %s", title(l, a.SymKey), sign, fmtPrice(a.Price)))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// ---------- синхронизация оповещений ----------
+
+// InAlert — оповещение, как его присылает терминал.
+type InAlert struct {
+	ID       string  `json:"id"`
+	Exchange string  `json:"exchange"`
+	Market   string  `json:"market"`
+	Symbol   string  `json:"symbol"`
+	Price    float64 `json:"price"`
+	Dir      string  `json:"dir"`
+	Armed    int64   `json:"armed"`
+	// Triggered — терминал уже сам заметил срабатывание (мс); Last — цена в тот момент
+	Triggered int64   `json:"triggered,omitempty"`
+	Last      float64 `json:"last,omitempty"`
+}
+
+type FiredOut struct {
+	ID   string  `json:"id"`
+	At   int64   `json:"at"`
+	Last float64 `json:"last"`
+}
+
+type Rejected struct {
+	ID    string `json:"id"`
+	Error string `json:"error"`
+}
+
+type SyncResult struct {
+	Fired    []FiredOut `json:"fired"`
+	Rejected []Rejected `json:"rejected"`
+	Watching int        `json:"watching"`
+}
+
+func versionKey(chat int64, id string, price float64, dir string, armed int64) string {
+	return fmt.Sprintf("%d|%s|%v|%s|%d", chat, id, price, dir, armed)
+}
+
+func checkAlert(in *InAlert) string {
+	in.Symbol = strings.ToUpper(strings.TrimSpace(in.Symbol))
+	switch {
+	case in.ID == "" || len(in.ID) > 64:
+		return "bad_alert"
+	case !validVenue(Venue{in.Exchange, in.Market}):
+		return "bad_alert"
+	case !symbolRe.MatchString(in.Symbol):
+		return "bad_alert"
+	case in.Dir != "up" && in.Dir != "down":
+		return "bad_alert"
+	case !(in.Price > 0) || math.IsInf(in.Price, 0):
+		return "bad_alert"
+	}
+	return ""
+}
+
+// Sync принимает полный набор оповещений устройства: новые начинает отслеживать, исчезнувшие удаляет.
+// В ответе — какие из присланных уже сработали на сервере (терминал отметит их у себя).
+func (e *Engine) Sync(key string, list []InAlert) (*SyncResult, bool) {
+	u := e.users[key]
+	if u == nil {
+		return nil, false
+	}
+	now := e.ms()
+	res := &SyncResult{Fired: []FiredOut{}, Rejected: []Rejected{}}
+	seen := map[string]bool{}
+	watching := 0
+	for i := range list {
+		in := &list[i]
+		if err := checkAlert(in); err != "" {
+			res.Rejected = append(res.Rejected, Rejected{in.ID, err})
+			continue
+		}
+		if seen[in.ID] {
+			continue
+		}
+		seen[in.ID] = true
+		k := SymKey{Venue{in.Exchange, in.Market}, in.Symbol}
+		if f, ok := u.Fired[in.ID]; ok && f.sameVersion(in.Price, in.Dir, in.Armed) {
+			if f.By == "server" {
+				res.Fired = append(res.Fired, FiredOut{in.ID, f.At, f.Last})
+			}
+			e.dropAlert(u, in.ID)
+			continue
+		}
+		if exp, ok := e.tombs[versionKey(u.Chat, in.ID, in.Price, in.Dir, in.Armed)]; ok && exp > now {
+			// это оповещение уже удалили на другом устройстве того же чата, а сюда пришла устаревшая копия
+			e.dropAlert(u, in.ID)
+			continue
+		}
+		if in.Triggered > 0 {
+			e.dropAlert(u, in.ID)
+			a := &Alert{ID: in.ID, SymKey: k, Price: in.Price, Dir: in.Dir, Armed: in.Armed}
+			u.Fired[in.ID] = Fired{ID: in.ID, Price: in.Price, Dir: in.Dir, Armed: in.Armed, At: in.Triggered, Last: in.Last, By: "client"}
+			e.dirty[u.Key] = true
+			if in.Triggered >= now-clientFresh.Milliseconds() {
+				last := in.Last
+				if !(last > 0) {
+					last = in.Price
+				}
+				e.send(u, a, alertText(u.Lang, a, last, 0))
+			}
+			continue
+		}
+		if old := u.Alerts[in.ID]; old != nil && old.SymKey == k && old.sameVersion(in.Price, in.Dir, in.Armed) {
+			watching++
+			continue
+		}
+		if watching >= e.cfg.MaxAlerts {
+			res.Rejected = append(res.Rejected, Rejected{in.ID, "limit"})
+			continue
+		}
+		if !e.valid.Known(k) {
+			res.Rejected = append(res.Rejected, Rejected{in.ID, "unknown_symbol"})
+			continue
+		}
+		if old := u.Alerts[in.ID]; old != nil {
+			// передвинули или включили снова: старая версия больше не нужна и на других устройствах
+			e.retire(u, old)
+		}
+		a := &Alert{ID: in.ID, SymKey: k, Price: in.Price, Dir: in.Dir, Armed: in.Armed, Since: now}
+		u.Alerts[a.ID] = a
+		e.watch(u, a)
+		e.dirty[u.Key] = true
+		watching++
+	}
+	// чего в наборе больше нет — удалено на этом устройстве; копию на других устройствах чата тоже убираем
+	for id, a := range u.Alerts {
+		if !seen[id] {
+			e.retire(u, a)
+		}
+	}
+	e.pruneFired(u)
+	u.Seen = now
+	e.dirty[u.Key] = true
+	res.Watching = len(u.Alerts)
+	return res, true
+}
+
+// retire — эту версию оповещения удалили или заменили на устройстве u. Копии той же версии
+// на других устройствах чата тоже убираем и запоминаем, чтобы устаревшая синхронизация их не вернула.
+func (e *Engine) retire(u *User, a *Alert) {
+	e.dropAlert(u, a.ID)
+	e.tombs[versionKey(u.Chat, a.ID, a.Price, a.Dir, a.Armed)] = e.ms() + tombKeep.Milliseconds()
+	for _, other := range e.byChat[u.Chat] {
+		if b := other.Alerts[a.ID]; other != u && b != nil && b.sameVersion(a.Price, a.Dir, a.Armed) {
+			e.dropAlert(other, a.ID)
+		}
+	}
+}
+
+func (e *Engine) pruneFired(u *User) {
+	old := e.ms() - firedKeep.Milliseconds()
+	for id, f := range u.Fired {
+		if f.At < old {
+			delete(u.Fired, id)
+			e.dirty[u.Key] = true
+		}
+	}
+}
+
+func (e *Engine) dropAlert(u *User, id string) {
+	if a := u.Alerts[id]; a != nil {
+		e.unwatch(a)
+		delete(u.Alerts, id)
+		e.dirty[u.Key] = true
+	}
+}
+
+func (e *Engine) watch(u *User, a *Alert) {
+	m := e.index[a.SymKey]
+	if m == nil {
+		m = map[*Alert]*User{}
+		e.index[a.SymKey] = m
+		e.want = true
+	}
+	m[a] = u
+}
+
+func (e *Engine) unwatch(a *Alert) {
+	if m := e.index[a.SymKey]; m != nil {
+		delete(m, a)
+		if len(m) == 0 {
+			delete(e.index, a.SymKey)
+			e.want = true
+		}
+	}
+}
+
+// ---------- проверка цены ----------
+
+// hits — дошла ли цена до уровня в этой свече. Свеча, в которой сервер начал следить,
+// учитывается только последней ценой: её high/low могли быть до появления оповещения.
+func hits(a *Alert, t Tick) bool {
+	if t.Start+minute <= a.Since {
+		return false
+	}
+	hi, lo := t.High, t.Low
+	if t.Start <= a.Since {
+		hi, lo = t.Close, t.Close
+	}
+	if a.Dir == "up" {
+		return hi >= a.Price
+	}
+	return lo <= a.Price
+}
+
+func (e *Engine) OnTick(t Tick) {
+	if !(t.Close > 0) {
+		return
+	}
+	for a, u := range e.index[t.Key] {
+		if hits(a, t) {
+			e.fire(u, a, t)
+		}
+	}
+}
+
+func (e *Engine) fire(u *User, a *Alert, t Tick) {
+	e.dropAlert(u, a.ID)
+	last := t.Close
+	var histAt int64
+	if t.Hist {
+		histAt = t.Start
+		// в исторической свече «сейчас» — это не текущая цена, показываем уровень
+		last = a.Price
+	}
+	u.Fired[a.ID] = Fired{ID: a.ID, Price: a.Price, Dir: a.Dir, Armed: a.Armed, At: e.ms(), Last: last, By: "server"}
+	e.dirty[u.Key] = true
+	e.send(u, a, alertText(u.Lang, a, last, histAt))
+}
+
+// send — одно оповещение в чат один раз, даже если оно пришло с нескольких устройств.
+func (e *Engine) send(u *User, a *Alert, text string) {
+	vk := versionKey(u.Chat, a.ID, a.Price, a.Dir, a.Armed)
+	if at, ok := e.sent[vk]; ok && at+dedupeKeep.Milliseconds() > e.ms() {
+		return
+	}
+	e.sent[vk] = e.ms()
+	e.notify.Send(u.Chat, text)
+}
+
+// Stats — числа для /healthz.
+func (e *Engine) Stats() map[string]int {
+	n := 0
+	for _, u := range e.users {
+		n += len(u.Alerts)
+	}
+	return map[string]int{"devices": len(e.users), "chats": len(e.byChat), "alerts": n, "symbols": len(e.index)}
+}

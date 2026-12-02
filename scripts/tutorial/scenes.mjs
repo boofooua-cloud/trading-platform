@@ -958,6 +958,16 @@ async function chapters12to15(d) {
       await d.hover('.al-bar')
     },
   )
+  await d.say(
+    ru(
+      'Чтобы оповещения приходили и при закрытом терминале, подключите Telegram: ссылка под полем цены, в боте нажмите «Старт». Регистрация не нужна.',
+      'To get alerts even with the terminal closed, connect Telegram: the link is under the price field, then press Start in the bot. No sign-up needed.',
+    ),
+    async () => {
+      await d.hover('.al-form .hint >> nth=-1')
+      await d.sleep(900)
+    },
+  )
 
   // ---------- 13 ----------
   await d.chapter(13, ru('Обзор по спискам', 'Watchlist dashboard'))

@@ -15,6 +15,10 @@ export interface PriceAlert {
   active: boolean
   createdAt: number
   triggeredAt?: number
+  /** цена в момент срабатывания */
+  triggeredPrice?: number
+  /** когда оповещение включили снова; нет — с момента создания. Для сервера уведомлений это «версия» */
+  armedAt?: number
   /** сработавшее оповещение уже просмотрено */
   read?: boolean
 }
@@ -45,7 +49,17 @@ export function rearmAlert(a: PriceAlert, lastPrice: number) {
   a.dir = a.price >= lastPrice ? 'up' : 'down'
   a.active = true
   a.triggeredAt = undefined
+  a.triggeredPrice = undefined
+  a.armedAt = Date.now()
   a.read = undefined
+}
+
+/** Оповещение сработало на сервере уведомлений, пока терминал был закрыт или не успел заметить */
+export function markFired(a: PriceAlert, at: number, last: number) {
+  a.active = false
+  a.triggeredAt = at
+  a.triggeredPrice = last
+  a.read = false
 }
 
 /** Переносит оповещение на другую цену (линию тянут мышью по графику) */
@@ -115,6 +129,7 @@ onTicker((key: string, tk: Ticker) => {
 function fire(a: PriceAlert, last: number) {
   a.active = false
   a.triggeredAt = Date.now()
+  a.triggeredPrice = last
   a.read = false
   const p = precisionOf(symbolKey(a.ref), a.price)
   const vars = { symbol: a.ref.symbol, price: fmtPrice(a.price, p), last: fmtPrice(last, p) }

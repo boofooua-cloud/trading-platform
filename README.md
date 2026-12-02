@@ -84,6 +84,8 @@ ATR toolkit, screener, watchlists and alerts — no sign-up, no ads, no API keys
   daily range bounds.
 - **Trade checklist** next to the chart, remembered per coin, can be pinned to the chart as a note.
 - **Price alerts:** in-app, sound, vibration, browser notifications; drag the alert line on the chart, remove it with the cross on the line or a right-click.
+  **Telegram notifications** arrive even with the terminal closed: one-tap connect, no sign-up. A small notification
+  server watches prices ([server/alerts](server/alerts/README.md)); you can run your own.
 - **Chart view on symbol change:** like TradingView, a new symbol keeps the zoom and position. Drag the chart in any
   direction (vertical drag turns off auto-scale). "Separate zoom for each symbol" in the View window remembers the view per symbol and interval.
 - **Quick input:** start typing to search a symbol, type digits for an interval, paste a setup line
@@ -177,7 +179,7 @@ Bug reports and feature ideas are very welcome too.
 ## Limitations
 
 - tvx is an analysis and monitoring tool: **it does not place orders.** Positions are chart markup.
-- Alerts fire while the app is open (a background tab is fine).
+- In-app alerts fire while the app is open (a background tab is fine); with the app closed they arrive only in Telegram, via the notification server.
 - Exchanges restrict access from some countries — the chart shows an error in that case.
 
 ## Tech
@@ -196,4 +198,5 @@ src/
   i18n/en/     English translations
 journal/src/   trading journal: core (trades from fills, statistics), store, sync, views
 extension/src/ tvx bridge: read-only exchange clients, key vault, options page
+server/alerts/ optional Telegram notification server (Go)
 ```
