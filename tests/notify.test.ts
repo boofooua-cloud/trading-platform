@@ -49,6 +49,8 @@ describe('уведомления: обмен с сервером', () => {
     expect(cleanServerUrl(' https://alerts.example.com/ ')).toBe('https://alerts.example.com')
     expect(cleanServerUrl('http://alerts.example.com')).toBe('')
     expect(cleanServerUrl('http://localhost:8080')).toBe('http://localhost:8080')
+    expect(cleanServerUrl('alerts.example.com')).toBe('https://alerts.example.com')
+    expect(cleanServerUrl('ftp://alerts.example.com')).toBe('')
     expect(cleanServerUrl('не адрес')).toBe('')
     expect(cleanServerUrl('')).toBe('')
   })

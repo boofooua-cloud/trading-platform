@@ -69,8 +69,10 @@ export function firedToMark(list: readonly PriceAlert[], sent: readonly OutAlert
 
 /** Адрес сервера: без пробелов и завершающей косой черты; только https (или http для локальной проверки) */
 export function cleanServerUrl(raw: string): string {
-  const s = raw.trim().replace(/\/+$/, '')
+  let s = raw.trim().replace(/\/+$/, '')
   if (!s) return ''
+  // адрес без схемы (alerts.example.com) — значит https
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = 'https://' + s
   try {
     const u = new URL(s)
     const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1'

@@ -6,7 +6,7 @@ import { app, activePane, setSymbol } from '../stores/app'
 import { tickers, useTickers } from '../stores/tickers'
 import Dropdown from './Dropdown.vue'
 import NotifyDialog from './NotifyDialog.vue'
-import { errorText, notify, notifyOn, rejectText, serverUrl } from '../stores/notify'
+import { errorText, notify, notifyOn, rejectText } from '../stores/notify'
 import {
   alerts,
   addAlert,
@@ -111,7 +111,7 @@ const time = (ms: number) => new Date(ms).toLocaleString(locale(), { day: '2-dig
           <Icon name="bellRing" :size="14" />{{ channels }}<span v-if="notify.error" class="down"> · {{ errorText(notify.error) }}</span>
         </button>
       </p>
-      <p v-else-if="serverUrl" class="hint">
+      <p v-else class="hint">
         <button type="button" class="link" @click="notifyOpen = true">{{ t('Получать оповещения в Telegram или пушами') }}</button>{{ t(' — даже когда терминал закрыт.') }}
       </p>
     </form>

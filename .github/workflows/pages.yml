@@ -23,11 +23,11 @@ jobs:
 
       - run: npm ci
       - run: npm test
-      # адрес сервера уведомлений в Telegram — переменная репозитория ALERTS_URL (Settings → Secrets and
-      # variables → Actions → Variables); нет переменной — в терминале остаётся только «Свой сервер»
+      # адрес сервера уведомлений — ALERTS_URL в Settings → Secrets and variables → Actions: вкладка Variables
+      # (или Secrets — тоже подхватится); нет — в терминале остаётся только «Свой сервер»
       - run: npm run build
         env:
-          VITE_ALERTS_URL: ${{ vars.ALERTS_URL }}
+          VITE_ALERTS_URL: ${{ vars.ALERTS_URL || secrets.ALERTS_URL }}
 
       - name: Передать сборку на публикацию
         if: github.ref_name == github.event.repository.default_branch || github.event_name == 'workflow_dispatch'
