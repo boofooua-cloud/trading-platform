@@ -118,16 +118,22 @@ type JAccount struct {
 	St  JState `json:"st"`
 
 	busy bool
+	// restart — глубину увеличили во время загрузки: историю начнём заново, когда загрузка закончится
+	restart bool
 }
 
 // JState — ход загрузки счёта.
 type JState struct {
 	// PulledAt — когда история последний раз была загружена до конца
-	PulledAt  int64           `json:"pulledAt"`
-	StartedAt int64           `json:"startedAt"`
-	Since     int64           `json:"since"`
-	Progress  float64         `json:"progress"`
-	Cursor    json.RawMessage `json:"cursor,omitempty"`
+	PulledAt  int64 `json:"pulledAt"`
+	StartedAt int64 `json:"startedAt"`
+	Since     int64 `json:"since"`
+	// From — с какого момента история загружена полностью; 0 — не записано (счёт загружен раньше)
+	From int64 `json:"from,omitempty"`
+	// Reload — история загружается заново после увеличения глубины
+	Reload   bool            `json:"reload,omitempty"`
+	Progress float64         `json:"progress"`
+	Cursor   json.RawMessage `json:"cursor,omitempty"`
 	// Rev растёт, когда у счёта появляются новые исполнения или меняется состояние
 	Rev        int64  `json:"rev"`
 	Err        string `json:"err,omitempty"`
@@ -318,7 +324,7 @@ func (j *Journal) syncAccount(ctx context.Context, chat int64, id string) {
 		if st.PulledAt > 0 {
 			st.Since = st.PulledAt - jOverlap.Milliseconds()
 		} else {
-			st.Since = st.StartedAt - int64(a.DepthDays)*dayMs
+			st.Since = wantFrom(a, st.StartedAt)
 		}
 		st.Progress = 0
 	}
@@ -401,6 +407,11 @@ func (j *Journal) syncAccount(ctx context.Context, chat int64, id string) {
 	st = &a.St
 	a.busy = false
 	now := j.ms()
+	if a.restart {
+		// пока шла загрузка, глубину увеличили: всё, что она успела, будет загружено заново
+		j.restartHistory(chat, o, a)
+		return
+	}
 	if runErr != nil {
 		code, msg := errCodeOf(runErr)
 		if ctx.Err() != nil {
@@ -419,7 +430,8 @@ func (j *Journal) syncAccount(ctx context.Context, chat int64, id string) {
 				j.notify.SendRich(chat, j.msg(o.Lang, tr(o.Lang, "j_key_bad", accountTitle(a)), false))
 			}
 		}
-		if added > 0 {
+		// историю, загружаемую заново, журнал заберёт целиком — иначе на время сбоя сделки пропали бы
+		if added > 0 && !st.Reload {
 			st.Rev++
 		}
 		j.dirty[chat] = true
@@ -440,6 +452,12 @@ func (j *Journal) syncAccount(ctx context.Context, chat int64, id string) {
 	if added > 0 || st.PulledAt == 0 {
 		st.Rev++
 	}
+	if f := loadedFrom(a); f > 0 {
+		st.From = min(f, since)
+	} else {
+		st.From = since
+	}
+	st.Reload = false
 	st.PulledAt, st.Progress = started, 1
 	st.Err, st.Msg, st.Fails, st.AuthWarned = "", "", 0, false
 	every := j.cfg.Interval
@@ -781,19 +799,26 @@ type AccountView struct {
 	ExpiresAt int64  `json:"expiresAt,omitempty"`
 	Unchecked bool   `json:"unchecked,omitempty"`
 	Gen       int64  `json:"gen"`
+	// DepthDays — на сколько дней назад нужна история; больше, чем отдаёт биржа, — вся доступная
+	DepthDays int `json:"depthDays"`
 	Status    struct {
 		Busy     bool    `json:"busy"`
 		Progress float64 `json:"progress"`
 		PulledAt int64   `json:"pulledAt"`
 		Rev      int64   `json:"rev"`
-		Error    string  `json:"error,omitempty"`
-		Message  string  `json:"message,omitempty"`
+		// From — с какого момента история загружена; 0 — ещё неизвестно
+		From    int64  `json:"from,omitempty"`
+		Error   string `json:"error,omitempty"`
+		Message string `json:"message,omitempty"`
 	} `json:"status"`
 }
 
 func viewOf(a *JAccount) AccountView {
-	v := AccountView{ID: a.ID, Exchange: a.Exchange, Kind: a.Kind, Label: a.Label, Hint: a.Hint, AddedAt: a.AddedAt, ExpiresAt: a.ExpiresAt, Unchecked: a.Unchecked, Gen: a.Gen}
+	v := AccountView{ID: a.ID, Exchange: a.Exchange, Kind: a.Kind, Label: a.Label, Hint: a.Hint, AddedAt: a.AddedAt, ExpiresAt: a.ExpiresAt, Unchecked: a.Unchecked, Gen: a.Gen, DepthDays: a.DepthDays}
 	v.Status.Busy, v.Status.Progress, v.Status.PulledAt, v.Status.Rev = a.busy, a.St.Progress, a.St.PulledAt, a.St.Rev
+	if a.St.PulledAt > 0 {
+		v.Status.From = loadedFrom(a)
+	}
 	if !a.busy {
 		v.Status.Error, v.Status.Message = a.St.Err, a.St.Msg
 	}
@@ -906,7 +931,7 @@ func (j *Journal) AddAccount(ctx context.Context, chat int64, l, exchange, kind,
 		hint = hint[len(hint)-4:]
 	}
 	a := &JAccount{ID: newID(), Exchange: exchange, Kind: kind, Label: cleanLabel(label), Hint: hint, AddedAt: j.ms(),
-		ExpiresAt: exp, Unchecked: unchecked, KeyHash: hash, DepthDays: min(max(depthDays, 1), 730), Gen: j.ms()}
+		ExpiresAt: exp, Unchecked: unchecked, KeyHash: hash, DepthDays: min(max(depthDays, 1), jMaxDepthDays), Gen: j.ms()}
 	raw, _ := json.Marshal(creds)
 	a.Sealed = j.cfg.Vault.Seal(raw, j.aad(chat, a.ID))
 	o.Accounts = append(o.Accounts, a)
@@ -927,6 +952,87 @@ func (j *Journal) Rename(chat int64, id, label string) error {
 	a.Label = cleanLabel(label)
 	j.dirty[chat] = true
 	return nil
+}
+
+const jMaxDepthDays = 730
+
+// historyDepth — на сколько назад биржа отдаёт историю, мс.
+func historyDepth(exchange string) int64 {
+	if exchange == "binance" {
+		return binanceDepth
+	}
+	return bybitDepth
+}
+
+// wantFrom — с какого момента нужна история счёта: на выбранную глубину, но не глубже, чем отдаёт биржа.
+func wantFrom(a *JAccount, now int64) int64 {
+	return max(now-int64(a.DepthDays)*dayMs, now-historyDepth(a.Exchange))
+}
+
+// loadedFrom — с какого момента история счёта загружена. У счетов, загруженных до того, как это
+// стали запоминать, — по дате добавления и глубине: первая загрузка шла сразу после добавления.
+func loadedFrom(a *JAccount) int64 {
+	if a.St.From > 0 {
+		return a.St.From
+	}
+	if a.St.PulledAt == 0 {
+		return 0
+	}
+	return wantFrom(a, a.AddedAt)
+}
+
+// SetDepth меняет глубину истории счёта. Если нужно глубже загруженного — история загружается заново
+// с нового момента (по файлам только дописывают, поэтому старую часть не вставить перед новой);
+// журнал заменит сделки, когда загрузка закончится. Если меньше — ничего не удаляется.
+func (j *Journal) SetDepth(chat int64, id string, days int) error {
+	if days < 1 || days > jMaxDepthDays {
+		return jerr("bad-request", "")
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	o, a := j.find(chat, id)
+	if a == nil {
+		return errJNotFound
+	}
+	// без подписки история не загрузится — нельзя стирать загруженное
+	if !j.active(o) {
+		return errJInactive
+	}
+	// начало загруженного у старых счетов считается от глубины — запоминаем его до того, как она изменится
+	if a.St.PulledAt > 0 && a.St.From == 0 {
+		a.St.From = loadedFrom(a)
+	}
+	a.DepthDays = days
+	j.dirty[chat] = true
+	have := loadedFrom(a)
+	if a.St.PulledAt == 0 {
+		have = 0
+		if a.busy || len(a.St.Cursor) > 0 {
+			have = a.St.Since // первая загрузка идёт со старой глубиной
+		}
+	}
+	if have == 0 || wantFrom(a, j.ms()) >= have-dayMs {
+		return nil
+	}
+	if a.busy {
+		a.restart = true
+	} else {
+		j.restartHistory(chat, o, a)
+	}
+	return nil
+}
+
+// restartHistory стирает историю счёта и начинает её загрузку заново. Вызывается под j.mu, когда
+// загрузка счёта не идёт.
+func (j *Journal) restartHistory(chat int64, o *Owner, a *JAccount) {
+	j.store.DeleteRows(chat, a.ID)
+	old := a.St
+	// версию не сбрасываем: журнал заберёт историю, когда она загрузится вся, а до тех пор покажет прежнюю
+	a.St = JState{Rev: old.Rev, Reload: true, Snapshot: old.Snapshot, AuthWarned: old.AuthWarned, ExpWarned: old.ExpWarned}
+	a.Gen = max(j.ms(), a.Gen+1)
+	a.restart = false
+	j.saveNow(o)
+	j.kick()
 }
 
 // RemoveAccount удаляет счёт: ключ и вся его история стираются.
