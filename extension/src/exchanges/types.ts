@@ -11,6 +11,8 @@ export class KeyRejected extends Error {
 
 /** Клиент биржи. Умеет только читать: методов, меняющих что-либо на бирже, в нём нет */
 export interface ExchangeClient {
+  /** на сколько назад от текущего момента биржа отдаёт историю, мс */
+  maxDepth: number
   /** Проверяет ключ: рабочий ли он и только ли для чтения. Бросает KeyRejected или BridgeError */
   verify(ctx: Ctx): Promise<{ expiresAt?: number }>
   /** Очередная порция истории начиная с since (или с места, записанного в cursor) */

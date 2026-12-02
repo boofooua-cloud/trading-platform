@@ -121,8 +121,12 @@ const EN: Record<string, string> = {
   'Сделки и пометки этого счёта будут удалены из журнала на всех ваших устройствах. Ключ в расширении останется — удалите его там отдельно.':
     'This account’s trades and notes will be removed from the journal on all your devices. The key stays in the extension — delete it there separately.',
   'При подключении нового счёта загружать историю за': 'When a new account is connected, load history for',
-  'Binance отдаёт историю фьючерсов только за последние 3 месяца, Bybit — за 2 года. Всё загруженное остаётся в журнале навсегда.':
-    'Binance serves futures history for the last 3 months only, Bybit for 2 years. Everything loaded stays in the journal for good.',
+  'Binance отдаёт историю фьючерсов только за последние 3 месяца, Bybit — за 2 года. Глубину подключённого счёта можно поменять в его строке: если увеличить, недостающая часть догрузится. Всё загруженное остаётся в журнале навсегда.':
+    'Binance serves futures history for the last 3 months only, Bybit for 2 years. A connected account’s depth can be changed in its row: if you increase it, the missing part is loaded. Everything loaded stays in the journal for good.',
+  'всю доступную': 'everything available',
+  'история с {date}': 'history since {date}',
+  'Глубина истории счёта': 'Account history depth',
+  'Сколько истории держать в журнале. Если увеличить — недостающая часть догрузится с биржи.': 'How much history to keep in the journal. Increase it and the missing part is loaded from the exchange.',
   'Телефон и другие устройства': 'Phone and other devices',
   'Сделки и пометки можно видеть на телефоне. Данные шифруются на устройстве, ключи бирж не передаются.': 'See your trades and notes on your phone. Data is encrypted on the device; exchange keys are never sent.',
   'Подключить устройство': 'Connect a device',
@@ -744,7 +748,8 @@ const EN: Record<string, string> = {
   'В «Заметках» — план на неделю, правила входа, разборы ошибок. У заметки есть дата, а по тексту работает поиск.': 'Notes hold your weekly plan, entry rules and reviews of mistakes. A note has a date, and search works across the text.',
   'Ключи бирж хранит расширение-мост на вашем компьютере. Оно принимает только ключи «только чтение», а сайт журнала их не видит.': 'Exchange keys are kept by the bridge extension on your computer. It accepts read-only keys only, and the journal site never sees them.',
   'Круглая стрелка в шапке сразу запрашивает свежие сделки с бирж.': 'The round arrow in the header requests fresh trades from the exchanges right away.',
-  'Binance отдаёт историю фьючерсов за последние 3 месяца, Bybit — за 2 года. Сколько загружать для нового счёта, задаётся на вкладке «Счета».': 'Binance returns futures history for the last 3 months, Bybit for 2 years. How much to load for a new account is set on the Accounts tab.',
+  'Binance отдаёт историю фьючерсов за последние 3 месяца, Bybit — за 2 года. На вкладке «Счета» глубину можно выбрать для каждого счёта, вплоть до всей доступной: недостающее догрузится.':
+    'Binance returns futures history for the last 3 months, Bybit for 2 years. On the Accounts tab you can pick the depth for each account, up to everything available: the missing part is loaded automatically.',
   'Без привязки к IP ключ Bybit действует 3 месяца. На вкладке «Счета» видна дата, когда он истекает.': 'Without an IP binding a Bybit key is valid for 3 months. The Accounts tab shows the date it expires.',
   'Включите синхронизацию — и сделки с пометками появятся на телефоне. Расширение там не нужно, ключи бирж не передаются.': 'Turn on sync and your trades with their marks appear on the phone. No extension is needed there, and exchange keys are never sent.',
   'Код синхронизации общий с tvx: устройство, уже подключённое там, получит и журнал.': 'The sync code is shared with tvx: a device already connected there gets the journal too.',

@@ -2,7 +2,8 @@
 import { ref } from 'vue'
 import Icon from '../../../src/components/Icon.vue'
 import { openBridgeOptions } from '../bridge/client'
-import { EXCHANGES } from '../core/protocol'
+import { EXCHANGES, historyDaysOf } from '../core/protocol'
+import type { ExchangeId } from '../core/types'
 import { explainError } from '../lib/errors'
 import { fmtAgo, fmtDate } from '../lib/format'
 import { plural, t } from '../lib/i18n'
@@ -23,7 +24,15 @@ const openOptions = () => openBridgeOptions().catch(() => recheck())
 const reload = () => location.reload()
 
 const daysLeft = (ms: number) => Math.ceil((ms - Date.now()) / 86_400_000)
-const DEPTHS = [90, 180, 365, 730]
+/** варианты глубины истории в днях; 0 — вся, что отдаёт биржа */
+const DEPTHS = [90, 180, 365, 730, 0]
+const depthLabel = (d: number) => (d ? plural(d, ['день', 'дня', 'дней'], ['day', 'days']) : t('всю доступную'))
+/** у счёта — только те варианты, что короче истории его биржи: глубже она всё равно не отдаёт */
+const depthsOf = (x: ExchangeId) => DEPTHS.filter((d) => d === 0 || d < historyDaysOf(x))
+function depthOf(id: string, x: ExchangeId) {
+  const d = prefs.depths[id] ?? prefs.depthDays
+  return d && d < historyDaysOf(x) ? d : 0
+}
 
 /** Для какого браузера показывать установку: по умолчанию — для того, в котором открыт журнал */
 const ua = navigator.userAgent
@@ -100,6 +109,16 @@ const browser = ref<'chromium' | 'firefox' | 'safari'>(/Firefox\//.test(ua) ? 'f
             <span v-if="a.demo" class="tag">{{ t('демо') }}</span>
             <span v-else class="muted mono-s">••••{{ a.hint }}</span>
             <span class="grow" />
+            <select
+              v-if="a.local && depthsOf(a.exchange).length > 1"
+              class="field sel sm-sel"
+              :value="depthOf(a.id, a.exchange)"
+              :title="t('Сколько истории держать в журнале. Если увеличить — недостающая часть догрузится с биржи.')"
+              :aria-label="t('Глубина истории счёта')"
+              @change="prefs.depths[a.id] = +($event.target as HTMLSelectElement).value"
+            >
+              <option v-for="d in depthsOf(a.exchange)" :key="d" :value="d">{{ depthLabel(d) }}</option>
+            </select>
             <button v-if="a.local" class="btn sm" :disabled="state.jobs[a.id]?.busy" :title="t('Обновить с биржи')" :aria-label="t('Обновить с биржи')" @click="refresh(a.id)">
               <Icon name="refresh" :size="16" :class="{ spin: state.jobs[a.id]?.busy }" />
             </button>
@@ -115,6 +134,7 @@ const browser = ref<'chromium' | 'firefox' | 'safari'>(/Firefox\//.test(ua) ? 'f
             <template v-else-if="state.jobs[a.id]?.busy"> · {{ t('загружаю историю… {p}%', { p: Math.round((state.jobs[a.id]?.progress ?? 0) * 100) }) }}</template>
             <template v-else-if="a.local && state.pulled[a.id]"> · {{ t('обновлено {when}', { when: fmtAgo(state.pulled[a.id], ui.now) }) }}</template>
             <template v-else-if="a.local"> · {{ t('ждёт первой загрузки') }}</template>
+            <template v-if="a.local && state.loadedFrom[a.id]"> · {{ t('история с {date}', { date: fmtDate(state.loadedFrom[a.id], true) }) }}</template>
             <template v-else> · {{ t('ключ на другом устройстве — сделки приходят через синхронизацию') }}</template>
             <span v-if="a.expiresAt && daysLeft(a.expiresAt) <= 21" class="exp-warn"> · {{ t('ключ истекает {date}', { date: fmtDate(a.expiresAt, true) }) }}</span>
           </div>
@@ -126,10 +146,10 @@ const browser = ref<'chromium' | 'firefox' | 'safari'>(/Firefox\//.test(ua) ? 'f
       <label class="depth">
         <span class="muted">{{ t('При подключении нового счёта загружать историю за') }}</span>
         <select v-model.number="prefs.depthDays" class="field sel">
-          <option v-for="d in DEPTHS" :key="d" :value="d">{{ plural(d, ['день', 'дня', 'дней'], ['day', 'days']) }}</option>
+          <option v-for="d in DEPTHS" :key="d" :value="d">{{ depthLabel(d) }}</option>
         </select>
       </label>
-      <p class="muted fine">{{ t('Binance отдаёт историю фьючерсов только за последние 3 месяца, Bybit — за 2 года. Всё загруженное остаётся в журнале навсегда.') }}</p>
+      <p class="muted fine">{{ t('Binance отдаёт историю фьючерсов только за последние 3 месяца, Bybit — за 2 года. Глубину подключённого счёта можно поменять в его строке: если увеличить, недостающая часть догрузится. Всё загруженное остаётся в журнале навсегда.') }}</p>
       <label class="depth week">
         <span class="muted">{{ t('Неделя начинается') }}</span>
         <select v-model.number="settings.weekStart" class="field sel">
@@ -253,6 +273,11 @@ a.btn {
   font-size: 11px;
   padding: 4px 6px;
   background: var(--bg);
+}
+.sm-sel {
+  height: 26px;
+  padding: 0 6px;
+  font-size: 12.5px;
 }
 .acct-sub {
   font-size: 12px;

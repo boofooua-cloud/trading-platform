@@ -31,8 +31,10 @@ export type BridgeRequest =
 export interface BridgeConfig {
   /** код и ретрансляторы синхронизации; null — фоновой выгрузки нет */
   sync: { code: string; relays: string[] } | null
-  /** на сколько дней назад грузить историю нового счёта */
+  /** на сколько дней назад грузить историю нового счёта; 0 — всю, что отдаёт биржа */
   depthDays: number
+  /** то же для отдельных счетов. Если глубину увеличили, мост догружает недостающую часть истории */
+  depths?: Record<string, number>
   /** счета, которые пользователь удалил из журнала: мост их не грузит и не публикует */
   removed: string[]
 }
@@ -64,6 +66,8 @@ export interface AccountStatus {
   pulledAt: number
   /** растёт, когда у счёта меняются сделки или состояние: журналу пора их перечитать */
   rev: number
+  /** с какого момента история загружена полностью; 0 — ещё неизвестно */
+  from?: number
   error?: BridgeErrorCode
   message?: string
 }
@@ -102,9 +106,11 @@ export type BridgeErrorCode =
 
 export type BridgeResponse<T = unknown> = { ok: true; data: T } | { ok: false; error: BridgeErrorCode; message?: string }
 
-export const EXCHANGES: { id: ExchangeId; name: string; markets: string }[] = [
-  { id: 'binance', name: 'Binance', markets: 'USDⓈ-M Futures' },
-  { id: 'bybit', name: 'Bybit', markets: 'USDT / USDC Perpetual' },
+/** historyDays — за сколько дней назад биржа отдаёт историю (с небольшим запасом) */
+export const EXCHANGES: { id: ExchangeId; name: string; markets: string; historyDays: number }[] = [
+  { id: 'binance', name: 'Binance', markets: 'USDⓈ-M Futures', historyDays: 88 },
+  { id: 'bybit', name: 'Bybit', markets: 'USDT / USDC Perpetual', historyDays: 729 },
 ]
+export const historyDaysOf = (x: ExchangeId) => EXCHANGES.find((e) => e.id === x)?.historyDays ?? 90
 
 export type { Snapshot }

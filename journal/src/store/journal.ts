@@ -41,6 +41,8 @@ export const state = reactive({
   jobs: {} as Record<string, Job>,
   /** когда счёт последний раз успешно обновлялся с биржи */
   pulled: {} as Record<string, number>,
+  /** с какого момента у моста загружена история счёта */
+  loadedFrom: {} as Record<string, number>,
   /** растёт при каждом изменении данных, которые синхронизируются между устройствами */
   rev: 0,
 })
@@ -55,8 +57,10 @@ export const prefs = reactive({
   range: { id: '30d' } as Period,
   /** пусто — все счета */
   accounts: [] as string[],
-  /** на сколько дней назад грузить историю при первом подключении счёта */
+  /** на сколько дней назад грузить историю при первом подключении счёта; 0 — всю, что отдаёт биржа */
   depthDays: 180,
+  /** глубина истории отдельных счетов (выбрана на вкладке «Счета» или взята общая при подключении) */
+  depths: {} as Record<string, number>,
   demo: false,
   ...load<object>('j:prefs', {}),
 })
@@ -197,6 +201,7 @@ async function applyStatus(status: Record<string, AccountStatus>) {
     }
     state.jobs[a.id] = job
     if (st.pulledAt) state.pulled[a.id] = st.pulledAt
+    if (st.from) state.loadedFrom[a.id] = st.from
     if (st.rev && taken[a.id] !== st.rev) {
       const data = await bridgeTrades(a.id)
       takeBridgeData(a.id, data)
