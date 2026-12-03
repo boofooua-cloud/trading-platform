@@ -138,6 +138,69 @@ describe('фоновая загрузка истории в расширении
     expect(pulls).toBe(once)
   })
 
+  it('если глубину увеличили, недостающая история догружается, а уже загруженное остаётся', async () => {
+    const { mock, ctx, store, api, now, tick } = await setup()
+    const sinces: number[] = []
+    const watching: ExchangeClient = { ...api, pull: (c, s, cur) => (cur || sinces.push(s), api.pull(c, s, cur)) }
+    const history = createHistory({ store, client: () => watching, contextOf: async () => ({ exchange: 'bybit', ctx }), now })
+    await history.pull('acc', 30)
+    expect((await history.status(['acc'])).acc.from).toBe(START - 30 * DAY)
+    const short = (await history.data('acc')).trades.length
+
+    // та же глубина — грузится только новое
+    tick(5 * 60_000)
+    await history.pull('acc', 30)
+    expect(sinces.at(-1)).toBe(START - 30 * 60_000)
+
+    tick(5 * 60_000)
+    await history.pull('acc', 120)
+    expect(sinces.at(-1)).toBe(now() - 120 * DAY)
+    const st = (await history.status(['acc'])).acc
+    expect(st).toMatchObject({ from: now() - 120 * DAY, rev: 2, progress: 1 })
+    const data = await history.data('acc')
+    const all = mock.dataset('demo-bybit').rows.filter((f: Fill) => f.t >= now() - 120 * DAY)
+    expect(data.trades).toHaveLength(buildTrades('acc', all.map((f: Fill) => ({ ...f, id: 'e-' + f.id })), []).length)
+    expect(data.trades.length).toBeGreaterThan(short)
+
+    // уменьшили — ничего не удаляется и заново не грузится
+    tick(5 * 60_000)
+    await history.pull('acc', 30)
+    expect(sinces.at(-1)).toBe(now() - 5 * 60_000 - 30 * 60_000)
+    expect((await history.data('acc')).trades).toHaveLength(data.trades.length)
+  })
+
+  it('«вся история» — сколько отдаёт биржа, и не превращается в загрузку при каждом обновлении', async () => {
+    const { ctx, store, api, now, tick } = await setup()
+    const sinces: number[] = []
+    const watching: ExchangeClient = { ...api, pull: (c, s, cur) => (cur || sinces.push(s), api.pull(c, s, cur)) }
+    const history = createHistory({ store, client: () => watching, contextOf: async () => ({ exchange: 'bybit', ctx }), now })
+    await history.pull('acc', 0)
+    expect(sinces).toEqual([START - api.maxDepth])
+    tick(DAY * 3)
+    await history.pull('acc', 0)
+    // глубже, чем отдаёт биржа, тоже не просим повторно
+    tick(5 * 60_000)
+    await history.pull('acc', 3000)
+    expect(sinces.slice(1)).toEqual([START - 30 * 60_000, START + 3 * DAY - 30 * 60_000])
+  })
+
+  it('счёт, загруженный до того, как мост запоминал начало истории, один раз догружается до выбранной глубины', async () => {
+    const { ctx, store, api, now, tick } = await setup()
+    const history = createHistory({ store, client: () => api, contextOf: async () => ({ exchange: 'bybit', ctx }), now })
+    await history.pull('acc', 30)
+    const saved = store.kv.get('st:acc') as Record<string, unknown>
+    delete saved.from
+    store.kv.set('st:acc', saved)
+    const sinces: number[] = []
+    const watching: ExchangeClient = { ...api, pull: (c, s, cur) => (cur || sinces.push(s), api.pull(c, s, cur)) }
+    const again = createHistory({ store, client: () => watching, contextOf: async () => ({ exchange: 'bybit', ctx }), now })
+    tick(5 * 60_000)
+    await again.pull('acc', 60)
+    tick(5 * 60_000)
+    await again.pull('acc', 60)
+    expect(sinces).toEqual([START + 5 * 60_000 - 60 * DAY, START + 5 * 60_000 - 30 * 60_000])
+  })
+
   it('после удаления ключа от счёта ничего не остаётся', async () => {
     const { ctx, store, api, now } = await setup()
     const history = createHistory({ store, client: () => api, contextOf: async () => ({ exchange: 'bybit', ctx }), now })

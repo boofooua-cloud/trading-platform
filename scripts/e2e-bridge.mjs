@@ -194,11 +194,12 @@ try {
   await page.keyboard.press('Escape')
   await page.waitForTimeout(300)
   check('причина входа появилась в списке сделок', (await page.locator('.tbl .tg', { hasText: '#пробой' }).count()) >= 1)
-  const link = await page.evaluate(() => {
-    document.querySelector('.tbl tbody tr:nth-child(4)').click()
-    return new Promise((r) => setTimeout(() => r(document.querySelector('.dr-chart')?.href ?? ''), 200))
-  })
-  check('ссылка на график tvx ведёт в терминал', link.startsWith(`http://localhost:${SITE_PORT}/trading-platform/?q=`) && /futures/.test(decodeURIComponent(link)), decodeURIComponent(link))
+  // график сделки открывается в окне поверх журнала: терминал во встроенном режиме, со сделкой в адресе
+  await page.evaluate(() => document.querySelector('.tbl tbody tr:nth-child(4)').click())
+  await page.click('.dr-chart')
+  const frame = (await page.locator('.cm-frame').getAttribute('src')) ?? ''
+  check('график tvx открывается в окне журнала, со сделкой', frame.startsWith(`http://localhost:${SITE_PORT}/trading-platform/?embed=1#trade=`), frame)
+  await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
 
   // ---------- доска: каталог, свой набор виджетов, перестановка ----------
@@ -249,6 +250,25 @@ try {
   const riskText = ((await page.textContent('.rk')) ?? '').replace(/\s+/g, ' ')
   check('риск: нарушения найдены и бэктест посчитан', /Нарушения\s*[1-9]/.test(riskText) && /Было бы по правилам/.test(riskText), (/Нарушения\s*\d+/.exec(riskText) ?? [''])[0])
 
+  // глубина истории подключённого счёта: «всю доступную» — мост догружает старую часть, загруженное не теряется
+  await page.click('.tabs .tab:has-text("Счета")')
+  const bybitRow = page.locator('.acct-row', { has: page.locator('.tag.bybit') })
+  const sinceText = async () => /история с ([^·]+)/.exec((await bybitRow.locator('.acct-sub').textContent()) ?? '')?.[1]?.trim() ?? ''
+  await page.waitForFunction(() => /история с/.test(document.querySelector('.acct-row .acct-sub')?.textContent ?? ''), null, { timeout: 15_000 }).catch(() => {})
+  const sinceBefore = await sinceText()
+  check('у счёта видно, с какого дня загружена история', !!sinceBefore, sinceBefore)
+  check('у Binance выбирать глубину не из чего — биржа отдаёт 3 месяца', (await page.locator('.acct-row', { has: page.locator('.tag.binance') }).locator('select').count()) === 0)
+  await bybitRow.locator('select').selectOption({ label: 'всю доступную' })
+  let sinceAfter = sinceBefore
+  for (let i = 0; i < 40 && sinceAfter === sinceBefore; i++) {
+    await page.waitForTimeout(500)
+    sinceAfter = await sinceText()
+  }
+  const yearOf = (s) => Number(/\d{4}/.exec(s)?.[0] ?? 0)
+  check('после выбора «всю доступную» история догружена на всю глубину Bybit', yearOf(sinceAfter) > 0 && yearOf(sinceAfter) <= new Date().getFullYear() - 1, `${sinceBefore} → ${sinceAfter}`)
+  if (shots) await page.screenshot({ path: join(shots, 'accounts-depth.png') })
+  await page.click('.tabs .tab:nth-child(1)')
+
   // после перезагрузки всё на месте: сделки, своя доска, правило
   await page.goto('about:blank')
   await page.goto(SITE)
@@ -293,7 +313,9 @@ try {
     await p2.click('.btab:nth-child(4)')
     await p2.waitForTimeout(300)
     check('правило риска дошло до телефона', (await p2.inputValue('.rk-rule >> nth=1 >> input')) === '30')
-    await p2.click('.top .only-phone')
+    // «Счета» на телефоне — первым пунктом меню «Ещё» в шапке
+    await p2.click('.top .more')
+    await p2.click('.top .pop-panel .menu-item >> nth=0')
     const acctText = (await p2.textContent('.acct-list').catch(() => '')) ?? ''
     check('на телефоне счета помечены как «ключ на другом устройстве»', /ключ на другом устройстве/.test(acctText))
     await p2.click('.btab:nth-child(1)')

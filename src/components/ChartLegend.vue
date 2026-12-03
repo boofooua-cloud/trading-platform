@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import Icon from './Icon.vue'
+import Dropdown from './Dropdown.vue'
+import ListMenu from './ListMenu.vue'
 import { EXCHANGE_NAMES, MARKET_NAMES, symbolKey } from '../types'
 import { app, openSearch, type PaneState } from '../stores/app'
 import { adapters } from '../exchanges'
@@ -12,6 +14,7 @@ import { nowSec } from '../lib/now'
 import { dayStats, dayProgress } from '../stores/atr'
 import { dailyRisk, spentTone } from '../lib/atr'
 import { tickers } from '../stores/tickers'
+import { listsOf } from '../stores/watchlist'
 import type { Legend } from '../chart/controller'
 
 const props = defineProps<{
@@ -89,6 +92,12 @@ function remove(id: string) {
   if (i >= 0) props.pane.indicators.splice(i, 1)
 }
 
+/** Списки, где лежит монета окна: кнопка рядом с названием показывает это и открывает выбор списков */
+const member = computed(() => listsOf(props.pane.symbol))
+const listTitle = computed(() =>
+  member.value.length ? t('В списках: {names}', { names: member.value.map((l) => l.name).join(', ') }) + ' · Alt+W' : t('Добавить в список (Alt+W)'),
+)
+
 function pickSymbol() {
   app.active = props.index
   openSearch()
@@ -103,6 +112,15 @@ function pickSymbol() {
         <b>{{ pane.symbol.symbol }}</b>
         <span class="muted">· {{ tf.label }} · {{ EXCHANGE_NAMES[pane.symbol.exchange] }} {{ MARKET_NAMES[pane.symbol.market] }}</span>
       </button>
+      <Dropdown v-if="!tiny" class="legend-list">
+        <template #trigger="{ toggle }">
+          <button class="legend-list-btn" :class="{ in: member.length > 0 }" :title="listTitle" :aria-label="listTitle" @click.stop="toggle">
+            <i v-if="member.length" class="ldot" :style="{ background: member[0].color }" />
+            <Icon v-else name="plus" :size="13" />
+          </button>
+        </template>
+        <ListMenu :items="[pane.symbol]" />
+      </Dropdown>
       <span v-if="legend" class="ohlc" :class="legend.up ? 'up' : 'down'">
         <template v-if="!tiny">
           <span><i>O</i>{{ fmtPrice(legend.o, precision) }}</span>
@@ -192,6 +210,34 @@ function pickSymbol() {
 }
 .legend-symbol:hover {
   background: var(--hover);
+}
+.legend-list {
+  pointer-events: auto;
+  display: inline-flex;
+  margin-left: -6px;
+}
+.legend-list-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  border: 1px dashed var(--border);
+  color: var(--muted);
+}
+.legend-list-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+  border-color: var(--muted);
+}
+.legend-list-btn.in {
+  border-style: solid;
+}
+.ldot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
 }
 .dot {
   width: 7px;

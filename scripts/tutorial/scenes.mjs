@@ -252,18 +252,19 @@ export async function desktop(d) {
   )
   await d.say(
     ru(
-      'Alt+Enter разворачивает активное окно на весь экран и возвращает раскладку. Alt+G переносит все окна к нужной дате, а стрелка справа внизу — обратно к текущей цене.',
-      'Alt+Enter maximizes the active window and restores the layout. Alt+G jumps all windows to a date, and the arrow at the bottom right brings you back to the current price.',
+      'Alt+Enter разворачивает активное окно на весь экран и возвращает раскладку. Кнопка с календарём под графиком или Alt+G переносит все окна к нужной дате — на любом интервале, хоть пятиминутки годичной давности. Стрелка справа внизу возвращает к текущей цене.',
+      'Alt+Enter maximizes the active window and restores the layout. The calendar button under the chart or Alt+G jumps all windows to a date on any interval, even five-minute candles from a year ago. The arrow at the bottom right brings you back to the current price.',
     ),
     async () => {
       await d.keys('Alt+Enter')
       await d.sleep(1200)
       await d.keys('Alt+Enter')
       await d.sleep(600)
-      await d.keys('Alt+g', 'Alt+G')
+      await d.click(`${pane(0)} .pane-tools ${title(d, 'Перейти к дате (Alt+G)')}`)
       const day = new Date(Date.now() - 6 * 86400e3)
-      const v = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}T12:00`
-      await d.page.locator('.gt input').fill(v)
+      const v = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
+      await d.page.locator('.gt input[type=date]').fill(v)
+      await d.page.locator('.gt input[type=time]').fill('12:00')
       await d.sleep(700)
       await d.click('.gt .btn.primary')
       await d.sleep(1800)
@@ -452,6 +453,17 @@ async function chapters4to7(d) {
   )
   await d.say(
     ru(
+      'Добавить монету в список можно и прямо с графика: кнопка рядом с её названием показывает, в каких она списках, и открывает выбор списка и направления. Стрелки вверх и вниз листают монеты списка.',
+      'You can add a coin to a list right from the chart: the button next to its name shows which lists it is in and opens the list and direction picker. The up and down arrows step through the list.',
+    ),
+    async () => {
+      await d.click(`${pane(0)} .legend-list-btn`)
+      await d.sleep(900)
+      await d.keys('Escape')
+    },
+  )
+  await d.say(
+    ru(
       'Переключатель наверху — фильтр по направлению. Рядом: поделиться списком, вставка монет из буфера, столбцы и новый список.',
       'The switch at the top filters by direction. Next to it: share the list, paste coins from the clipboard, columns, and a new list.',
     ),
@@ -514,14 +526,15 @@ async function chapters4to7(d) {
   )
   await d.say(
     ru(
-      'Щелчок по линии открывает панель: цвет, толщина, вид, подпись. Панель можно унести за ручку куда удобно — даже за пределы графика.',
-      'Click the line to open its panel: color, width, style, label. Drag the panel by its grip wherever you like, even outside the chart.',
+      'Щелчок по линии открывает панель: цвет, цена числом, толщина, вид, подпись. Панель можно унести за ручку куда удобно — даже за пределы графика.',
+      'Click the line to open its panel: color, price as a number, width, style, label. Drag the panel by its grip wherever you like, even outside the chart.',
     ),
     async () => {
       await d.hover('.dbar')
       await d.click('.dbar .swatch >> nth=2')
-      await d.click('.dbar .row >> nth=1 >> .btn >> nth=1')
-      await d.click('.dbar .row >> nth=1 >> .btn >> nth=5')
+      await d.hover('.dbar .prices input >> nth=0')
+      await d.click('.dbar .row:not(.prices) >> nth=1 >> .btn >> nth=1')
+      await d.click('.dbar .row:not(.prices) >> nth=1 >> .btn >> nth=5')
       const g = await d.at('.dbar .grip')
       await d.drag(g, { x: g.x + 180, y: g.y + 140 }, 900)
       await d.dblclick('.dbar .grip')
@@ -844,6 +857,20 @@ async function chapters8to11(d) {
     },
   )
 
+  await d.say(
+    ru(
+      'Кнопка с колбой сохраняет графики в журнал тестов: раскладку, место и масштаб каждого окна, уровни, позиции и тексты. Позиции становятся записями журнала, а в журнале сделок, в разделе «Тесты», график открывается так же, как был сохранён, и там же виден итог в R.',
+      'The flask button saves the charts to the test journal: the layout, each window’s place and scale, levels, positions and texts. The positions become journal entries, and in the trade journal, under Tests, the chart opens exactly as it was saved, with the result in R shown there.',
+    ),
+    async () => {
+      await d.click(title(d, 'В журнал тестов: сохранить графики с уровнями и позицией'))
+      await d.sleep(1500)
+      await d.hover('.ts-pos, .ts .hint >> nth=0')
+      await d.sleep(900)
+      await esc(d)
+    },
+  )
+
   // ---------- 10 ----------
   await d.chapter(10, ru('Чеклист сделки', 'Trade checklist'))
   await d.say(
@@ -958,6 +985,122 @@ async function chapters12to15(d) {
       await d.hover('.al-bar')
     },
   )
+  await d.say(
+    ru(
+      'У оповещения есть настройки, как в TradingView: условие — пересечение, только вверх, только вниз, больше или меньше, — срок, название и сообщение. Режим «Каждый раз» оставляет оповещение: оно срабатывает при каждом пересечении.',
+      'An alert has settings like in TradingView: the condition — crossing, only up, only down, greater or less — expiration, a name and a message. The Every time mode keeps the alert: it fires on every crossing.',
+    ),
+    async () => {
+      await d.hover('.al-repeat')
+      await d.sleep(600)
+      await d.click('.al-inputs .btn >> nth=-1')
+      await d.sleep(700)
+      await d.hover('#ad-cond')
+      await d.hover('.ad-seg')
+      await d.sleep(900)
+      await esc(d)
+    },
+  )
+  await d.say(
+    ru(
+      'Чтобы оповещения приходили и при закрытом терминале, нажмите карточку под полем цены: подключите Telegram или включите пуш-уведомления. Регистрация не нужна.',
+      'To get alerts even with the terminal closed, click the card under the price field: connect Telegram or turn on push notifications. No sign-up needed.',
+    ),
+    async () => {
+      await d.hover('.al-form .notify-cta, .al-form .hint >> nth=-1')
+      await d.sleep(900)
+    },
+  )
+
+  // Журнал тестов по дням и симулятор (вкладка «Журнал» боковой панели). Реплики идут в главе
+  // оповещений: симулятор останавливается именно ими. При следующей записи — возможно, отдельной главой.
+  await d.say(
+    ru(
+      'Рядом с оповещениями — вкладка «Журнал», её открывает Alt+X. Это журнал тестов по дням: вставьте список строк «дата, монета, направление, уровень» — и каждая станет записью своего дня.',
+      'Next to alerts is the Journal tab, opened with Alt+X. It is the test journal by day: paste a list of “date, coin, side, level” lines and each becomes an entry of its day.',
+    ),
+    async () => {
+      await page.keyboard.press('Alt+KeyX')
+      await d.sleep(700)
+      const day = new Date(Date.now() - 2 * 86_400_000)
+      const date = `${String(day.getUTCDate()).padStart(2, '0')}.${String(day.getUTCMonth() + 1).padStart(2, '0')}.${day.getUTCFullYear()}`
+      const price = await page.evaluate(async () => (await import('/src/chart/registry.ts')).chartAt(0)?.bars.at(-1)?.close ?? 0)
+      const sym = await page.evaluate(async () => (await import('/src/stores/app.ts')).activePane.value.symbol.symbol)
+      await page.evaluate(
+        (text) => {
+          const dt = new DataTransfer()
+          dt.setData('text/plain', text)
+          document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true }))
+        },
+        `${date} #${sym} Long ${price}\n${date} #ETHUSDT Short 1\n${date} #SOLUSDT Long 1`,
+      )
+      await d.sleep(1200)
+      await d.hover('.jp-day')
+    },
+  )
+  await d.say(
+    ru(
+      'Строка открывает монету на графике в этот день, а сама запись рисуется позицией. В строке — исход и «ход»: сколько рисков цена прошла в сторону сделки, пока не выбила стоп.',
+      'A row opens the coin on the chart on that day, and the entry is drawn as a position. The row shows the outcome and the “run”: how many risks price travelled in the trade’s favour before hitting the stop.',
+    ),
+    async () => {
+      await d.click('.jp-row >> nth=0')
+      await d.sleep(1800)
+      await d.hover('.jp-row >> nth=0')
+      await d.sleep(600)
+    },
+  )
+  await d.say(
+    ru(
+      'Позицию с графика в журнал тестов отправляет колба на её панели. Журналов может быть несколько: одну ситуацию ведут сразу в двух, а раздел «Тесты» журнала сделок сравнивает результаты.',
+      'The flask on a position’s bar sends it to the test journal. There can be several journals: keep one situation in two at once, and the Tests section of the trading journal compares the results.',
+    ),
+    async () => {
+      await d.click('.jp-row .jp-more >> nth=0')
+      await d.sleep(1200)
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
+      await d.sleep(300)
+    },
+  )
+  await d.say(
+    ru(
+      '«Симулятор дня» проигрывает выбранный день заново — сразу во всех окнах и по всему списку. Скорость — день за 30, 60 или 120 минут либо по свечам; Alt+X — пуск и пауза, Alt+N — шаг на свечу.',
+      'The Day simulator replays the chosen day in all panes and across the whole list at once. Speed is a day in 30, 60 or 120 minutes, or by candles; Alt+X plays and pauses, Alt+N steps one candle.',
+    ),
+    async () => {
+      await d.click('.jp-start')
+      await d.sleep(2500)
+      for (let i = 0; i < 6; i++) {
+        await page.keyboard.press('Alt+KeyN')
+        await d.sleep(350)
+      }
+      await d.hover('.jp-speed')
+      await d.sleep(600)
+    },
+  )
+  await d.say(
+    ru(
+      'Оповещение в симуляторе — учебное: когда цена дойдёт до уровня, проигрывание остановится, строка подсветится, а кнопка «Открыть график» покажет монету. Крестик возвращает графики к текущей цене.',
+      'An alert in the simulator is a practice one: when price reaches the level the replay pauses, the row lights up, and “Open chart” shows the coin. The cross returns the charts to the current price.',
+    ),
+    async () => {
+      await d.click(await inChart(d, 0, 0.6, 0.35), 0.5, 0.5, { button: 'right' })
+      await d.sleep(700)
+      await d.click('.ctx-menu .menu-item >> nth=0')
+      await d.sleep(500)
+      await page.keyboard.press('Alt+KeyX')
+      await d.sleep(3500)
+      await page.keyboard.press('Alt+KeyX')
+      await d.hover('.jp-ctl')
+      await d.click('[data-test="sim-stop"]')
+      await d.sleep(1500)
+      await page.evaluate(async () => {
+        const { tests } = await import('/src/stores/tests.ts')
+        tests.entries.splice(0)
+      })
+    },
+  )
 
   // ---------- 13 ----------
   await d.chapter(13, ru('Обзор по спискам', 'Watchlist dashboard'))
@@ -1030,6 +1173,33 @@ async function chapters12to15(d) {
       await esc(d)
       await d.hover(title(d, 'Обучение: видео-обзор терминала'))
       await d.hover('.topbar .donate')
+    },
+  )
+  await d.say(
+    ru(
+      'У tvx две части: графики и журнал сделок. Переключатель между ними стоит слева на верхней панели — и в терминале, и в журнале. Журнал собирает статистику по вашим сделкам на бирже.',
+      'tvx has two parts: charts and the trading journal. The switch between them sits on the left of the top bar, both in the terminal and in the journal. The journal builds statistics from your exchange trades.',
+    ),
+    async () => {
+      await d.hover('.topbar .psw a')
+      await d.sleep(1200)
+    },
+  )
+  await d.say(
+    ru(
+      'Лампочка — подсказка дня. Раз в день терминал показывает один приём: например, что с зажатым Shift рисунок и позиция тянутся без магнита. Подсказки листаются, из каждой можно перейти к нужной части этого обзора, а показ отключается одной кнопкой.',
+      'The light bulb is the tip of the day. Once a day the terminal shows one technique: for example, that holding Shift drags a drawing or a position without the magnet. You can flip through the tips, jump from any of them to the right part of this overview, and turn them off with one button.',
+    ),
+    async () => {
+      await d.click(title(d, 'Подсказка дня: приёмы работы с терминалом'))
+      await d.sleep(1600)
+      await d.click(`.tip ${title(d, 'Следующая подсказка')}`)
+      await d.sleep(1800)
+      await d.hover(`.tip :text("${T('Показать в видео')}")`)
+      await d.sleep(700)
+      await d.hover(`.tip :text("${T('Не показывать')}")`)
+      await d.sleep(700)
+      await d.click(`.tip ${title(d, 'Закрыть')}`)
     },
   )
 

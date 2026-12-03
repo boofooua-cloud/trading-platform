@@ -84,6 +84,8 @@ ATR toolkit, screener, watchlists and alerts — no sign-up, no ads, no API keys
   daily range bounds.
 - **Trade checklist** next to the chart, remembered per coin, can be pinned to the chart as a note.
 - **Price alerts:** in-app, sound, vibration, browser notifications; drag the alert line on the chart, remove it with the cross on the line or a right-click.
+  **Notifications with the terminal closed**, in Telegram and as browser push: one-tap connect, no sign-up. A small
+  notification server watches prices ([server/alerts](server/alerts/README.md)); you can run your own.
 - **Chart view on symbol change:** like TradingView, a new symbol keeps the zoom and position. Drag the chart in any
   direction (vertical drag turns off auto-scale). "Separate zoom for each symbol" in the View window remembers the view per symbol and interval.
 - **Quick input:** start typing to search a symbol, type digits for an interval, paste a setup line
@@ -117,6 +119,13 @@ history into statistics — with no server and no sign-up, in the same spirit as
   violation in history and a backtest — what the result would have been had the rules been followed — plus tuning of
   a limit over a range of values. The journal does not place orders or stop trading.
 - **Notes.** Free-form notes with tags, synced like everything else.
+- **Test journals.** Paper trades: paste a list like `29.11.2026 #SSVUSDT Short 2,493` and the journal checks against
+  candles whether each trade filled and how it ended, and tracks the **max run** — how many risks price travelled
+  in the trade's favour before hitting the stop, even after the target. A "what if the target were different" table
+  shows which target would have paid the most. Keep several journals with their own rules, put one situation into
+  two of them and compare. The flask button in the terminal saves the whole chart — layout, levels and positions —
+  to a journal, and the Tests · R switch shows the journals with the same boards, list and calendar. In the terminal, the Journal tab lists a day's entries, draws them on the chart, and a
+  **day simulator** replays that day across all charts at once, with practice alerts that pause the replay.
 
 <img src="docs/screenshots/journal-edit.png" alt="A dashboard in customize mode: drag handles, settings and resize corners on each widget" width="100%" />
 
@@ -127,6 +136,11 @@ history into statistics — with no server and no sign-up, in the same spirit as
 - **Security.** The bridge accepts **read-only keys only** — it checks the key's permissions on the exchange and
   rejects one that can trade or withdraw; it has no order code at all. The secret is stored as a non-extractable
   signing key, keyed requests go to exchange hosts only, and the journal site never sees the keys.
+- **A server instead of the extension (optional, paid).** A [server](server/alerts/README.md#trade-collection-for-the-journal)
+  can collect the history: around the clock, with no browser open, using a read-only key. You connect and pay with
+  crypto through Telegram, with the same bot that sends alerts. Main accounts, demo trading and lead trader copy
+  trading accounts. The key is encrypted in the browser and stored encrypted on the server; the server is open
+  source and you can run your own.
 - **Phone.** Trades, notes and account state sync end-to-end encrypted over the same Nostr relays (and the same sync
   code) as the terminal. The phone needs no extension and never receives the keys.
 - **Supported now:** Binance USDⓈ-M Futures (the exchange serves the last 3 months), Bybit USDT/USDC perpetuals
@@ -192,7 +206,7 @@ Bug reports and feature ideas are very welcome too.
 ## Limitations
 
 - tvx is an analysis and monitoring tool: **it does not place orders.** Positions are chart markup.
-- Alerts fire while the app is open (a background tab is fine).
+- In-app alerts fire while the app is open (a background tab is fine); with the app closed they arrive only through the notification server, in Telegram or as push.
 - Exchanges restrict access from some countries — the chart shows an error in that case.
 
 ## Tech
@@ -211,4 +225,5 @@ src/
   i18n/en/     English translations
 journal/src/   trading journal: core (trades from fills, statistics), store, sync, views
 extension/src/ tvx bridge: read-only exchange clients, key vault, options page
+server/alerts/ optional notification server: Telegram and push (Go)
 ```

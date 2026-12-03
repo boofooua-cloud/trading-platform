@@ -5,6 +5,10 @@ import { fmtPrice, precisionOf } from '../lib/format'
 import { onTicker, watchTicker } from './tickers'
 import { toast } from './app'
 import { t } from '../lib/i18n'
+import { learn } from './tips'
+import { addSimAlert, removeSimAlert, setSimFire, sim, simAlerts, simPrice } from './sim'
+import { embedded } from '../lib/embed'
+import { armState, stepAlert, type AlertCond } from '../lib/alertRules'
 
 export interface PriceAlert {
   id: string
@@ -15,57 +19,169 @@ export interface PriceAlert {
   active: boolean
   createdAt: number
   triggeredAt?: number
+  /** цена в момент срабатывания */
+  triggeredPrice?: number
+  /** когда оповещение включили снова; нет — с момента создания. Для сервера уведомлений это «версия» */
+  armedAt?: number
   /** сработавшее оповещение уже просмотрено */
   read?: boolean
+  /** условие, как в TradingView: пересечение (по умолчанию), только вверх, только вниз, больше, меньше */
+  cond?: AlertCond
+  /** срабатывать каждый раз (не чаще раза в минуту): оповещение остаётся после срабатывания */
+  repeat?: boolean
+  /** цена ещё не побывала по ту сторону уровня (для пересечения в одну сторону) */
+  wait?: boolean
+  /** срок действия, мс */
+  expiresAt?: number
+  /** срок вышел, оповещение выключено */
+  expired?: boolean
+  /** название и сообщение — показываются при срабатывании и уходят в Telegram */
+  name?: string
+  message?: string
+  /** false — без звука */
+  sound?: boolean
+  /** сколько раз сработало (у повторяющегося) */
+  count?: number
 }
+
+/** Настройки оповещения, которые задаёт пользователь */
+export interface AlertSettings {
+  price: number
+  cond: AlertCond
+  repeat: boolean
+  expiresAt?: number
+  name?: string
+  message?: string
+  sound: boolean
+}
+
+/** С чем создаются оповещения «в один щелчок» (панель, меню графика): запоминается последний выбор */
+export const alertDefaults = reactive<{ repeat: boolean }>({ repeat: load<{ repeat?: boolean }>('alertDefaults', {}).repeat === true })
+persist('alertDefaults', alertDefaults, () => alertDefaults)
+
+const cut = (s: string | undefined, n: number) => (s ?? '').trim().slice(0, n) || undefined
+
+function applySettings(a: PriceAlert, s: AlertSettings, lastPrice: number) {
+  a.price = s.price
+  a.cond = s.cond === 'cross' ? undefined : s.cond
+  a.repeat = s.repeat || undefined
+  a.expiresAt = s.expiresAt && s.expiresAt > Date.now() ? s.expiresAt : undefined
+  a.name = cut(s.name, 60)
+  a.message = cut(s.message, 300)
+  a.sound = s.sound ? undefined : false
+  const st = armState(s.cond, s.price, lastPrice)
+  a.dir = st.dir
+  a.wait = st.wait
+}
+
+export const settingsOf = (a: PriceAlert): AlertSettings => ({
+  price: a.price,
+  cond: a.cond ?? 'cross',
+  repeat: !!a.repeat,
+  expiresAt: a.expiresAt,
+  name: a.name,
+  message: a.message,
+  sound: a.sound !== false,
+})
 
 const clean = (list: unknown): PriceAlert[] => (Array.isArray(list) ? list.filter((a) => a && a.ref && a.ref.symbol && a.price > 0) : [])
 
 export const alerts = reactive<PriceAlert[]>(clean(load<PriceAlert[]>('alerts', [])))
 persist('alerts', alerts, () => alerts)
 
-export function addAlert(ref: SymbolRef, price: number, lastPrice: number) {
-  alerts.unshift({
+/**
+ * Оповещения, с которыми сейчас работают: в симуляторе — её собственные (останавливают симуляцию
+ * и никуда не отправляются), иначе обычные.
+ */
+export const shownAlerts = computed(() => (sim.on ? simAlerts : alerts))
+
+export function addAlert(ref: SymbolRef, price: number, lastPrice: number, settings?: Partial<AlertSettings>): PriceAlert {
+  if (sim.on) {
+    learn('sim-alert')
+    return addSimAlert(ref, price, lastPrice)
+  }
+  const a: PriceAlert = {
     id: Math.random().toString(36).slice(2, 10),
     ref: { exchange: ref.exchange, market: ref.market, symbol: ref.symbol },
     price,
-    dir: price >= lastPrice ? 'up' : 'down',
+    dir: 'up',
     active: true,
     createdAt: Date.now(),
-  })
+  }
+  applySettings(a, { cond: 'cross', repeat: alertDefaults.repeat, sound: true, ...settings, price }, lastPrice)
+  alerts.unshift(a)
   requestNotifications()
+  return alerts[0]
+}
+
+/** Меняет настройки оповещения; оно включается заново (для сервера уведомлений это новая версия) */
+export function updateAlert(a: PriceAlert, s: AlertSettings, lastPrice: number) {
+  applySettings(a, s, lastPrice)
+  a.active = true
+  a.expired = undefined
+  a.triggeredAt = undefined
+  a.triggeredPrice = undefined
+  a.count = undefined
+  a.armedAt = Date.now()
+  a.read = undefined
 }
 
 export function removeAlert(id: string) {
+  if (removeSimAlert(id)) return
   const i = alerts.findIndex((a) => a.id === id)
   if (i >= 0) alerts.splice(i, 1)
 }
 
 export function rearmAlert(a: PriceAlert, lastPrice: number) {
-  a.dir = a.price >= lastPrice ? 'up' : 'down'
+  const st = armState(a.cond ?? 'cross', a.price, lastPrice)
+  a.dir = st.dir
+  a.wait = st.wait
   a.active = true
+  a.expired = undefined
+  a.count = undefined
+  // срок, который уже вышел, снимается: иначе оповещение тут же выключится снова
+  if (a.expiresAt && a.expiresAt <= Date.now()) a.expiresAt = undefined
   a.triggeredAt = undefined
+  a.triggeredPrice = undefined
+  a.armedAt = Date.now()
   a.read = undefined
+}
+
+/** Оповещение сработало на сервере уведомлений, пока терминал был закрыт или не успел заметить */
+export function markFired(a: PriceAlert, at: number, last: number, state?: { dir: 'up' | 'down'; wait?: boolean }) {
+  // повторяющееся остаётся ждать дальше — с тем состоянием, в котором его оставил сервер
+  if (a.repeat && state) {
+    a.dir = state.dir
+    a.wait = state.wait || undefined
+    a.count = (a.count ?? 0) + 1
+  } else a.active = false
+  a.triggeredAt = at
+  a.triggeredPrice = last
+  a.read = false
 }
 
 /** Переносит оповещение на другую цену (линию тянут мышью по графику) */
 export function moveAlert(a: PriceAlert, price: number, lastPrice: number) {
   if (!(price > 0)) return
+  if (simAlerts.includes(a)) lastPrice = simPrice(a.ref) ?? lastPrice
   a.price = price
   // сторона пересчитывается сразу: иначе, протащив линию через цену, получили бы мгновенное срабатывание
-  a.dir = price >= lastPrice ? 'up' : 'down'
+  const st = armState(a.cond ?? 'cross', price, lastPrice)
+  a.dir = st.dir
+  a.wait = st.wait
 }
 
 // ---------- непрочитанные и действия со всеми сразу ----------
 
-const isDone = (a: PriceAlert) => !a.active && !!a.triggeredAt
-/** Сработавшие оповещения, которые ещё не просмотрены */
-export const unreadAlerts = computed(() => alerts.filter((a) => isDone(a) && !a.read).length)
+const isDone = (a: PriceAlert) => !a.active
+/** Сработало и ещё не просмотрено (повторяющееся при этом продолжает ждать) */
+export const isUnread = (a: PriceAlert) => !!a.triggeredAt && !a.read
+export const unreadAlerts = computed(() => alerts.filter(isUnread).length)
 export const waitingAlerts = computed(() => alerts.filter((a) => a.active).length)
 export const doneAlerts = computed(() => alerts.filter(isDone).length)
 
 export function markAllRead() {
-  for (const a of alerts) if (isDone(a)) a.read = true
+  for (const a of alerts) if (isUnread(a)) a.read = true
 }
 /** Удаляет сработавшие оповещения */
 export function clearDone() {
@@ -105,26 +221,60 @@ watch(
   { immediate: true },
 )
 
-onTicker((key: string, tk: Ticker) => {
-  for (const a of alerts) {
-    if (!a.active || symbolKey(a.ref) !== key) continue
-    if ((a.dir === 'up' && tk.last >= a.price) || (a.dir === 'down' && tk.last <= a.price)) fire(a, tk.last)
-  }
-})
+// во встроенном окне (график внутри журнала) оповещения не проверяются: это делает сам терминал
+if (!embedded)
+  onTicker((key: string, tk: Ticker) => {
+    const now = Date.now()
+    for (const a of alerts) {
+      if (!a.active || symbolKey(a.ref) !== key) continue
+      const was = a.dir
+      const res = stepAlert(a, tk.last, now)
+      if (res === 'fire') fire(a, tk.last, was)
+      else if (res === 'expire') expire(a)
+    }
+  })
 
-function fire(a: PriceAlert, last: number) {
+function expire(a: PriceAlert) {
   a.active = false
-  a.triggeredAt = Date.now()
-  a.read = false
+  a.expired = true
+}
+
+// срок может выйти и без движения цены
+if (!embedded)
+  setInterval(() => {
+    const now = Date.now()
+    for (const a of alerts) if (a.active && a.expiresAt && now >= a.expiresAt) expire(a)
+  }, 30_000)
+
+/** Текст о срабатывании: was — сторона, с которой цена пришла к уровню */
+export function alertText(a: PriceAlert, last: number, was: 'up' | 'down'): string {
   const p = precisionOf(symbolKey(a.ref), a.price)
   const vars = { symbol: a.ref.symbol, price: fmtPrice(a.price, p), last: fmtPrice(last, p) }
-  const text = a.dir === 'up' ? t('{symbol}: цена поднялась до {price} (сейчас {last})', vars) : t('{symbol}: цена опустилась до {price} (сейчас {last})', vars)
-  const title = t('Оповещение о цене')
+  const text =
+    a.cond === 'above'
+      ? t('{symbol}: цена выше {price} (сейчас {last})', vars)
+      : a.cond === 'below'
+        ? t('{symbol}: цена ниже {price} (сейчас {last})', vars)
+        : was === 'up'
+          ? t('{symbol}: цена поднялась до {price} (сейчас {last})', vars)
+          : t('{symbol}: цена опустилась до {price} (сейчас {last})', vars)
+  const extra = [a.name, a.message].filter(Boolean).join(' — ')
+  return extra ? `${text} · ${extra}` : text
+}
+
+function fire(a: PriceAlert, last: number, was: 'up' | 'down') {
+  if (a.repeat) a.count = (a.count ?? 0) + 1
+  else a.active = false
+  a.triggeredAt = Date.now()
+  a.triggeredPrice = last
+  a.read = false
+  const text = alertText(a, last, was)
+  const title = a.name || t('Оповещение о цене')
   toast(text, 'alert', 15000)
-  beep()
+  if (a.sound !== false) beep()
   navigator.vibrate?.([200, 100, 200])
   if (notifySupported && Notification.permission === 'granted') {
-    const opts = { body: text, tag: a.id, icon: './icon-192.png' }
+    const opts = { body: text, tag: a.id, icon: './icon-192.png', renotify: true } as NotificationOptions
     // На телефонах уведомление можно показать только через service worker
     navigator.serviceWorker
       ?.getRegistration()
@@ -138,6 +288,11 @@ function fire(a: PriceAlert, last: number) {
       })
   }
 }
+
+setSimFire(() => {
+  beep()
+  navigator.vibrate?.([200, 100, 200])
+})
 
 let audio: AudioContext | null = null
 function beep() {

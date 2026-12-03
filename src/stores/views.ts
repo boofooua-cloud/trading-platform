@@ -16,6 +16,8 @@ export interface ChartView {
   /** вертикальный диапазон, если автомасштаб был выключен */
   price: { from: number; to: number } | null
   at: number
+  /** цены, которые должны попасть на экран (стоп и тейк сделки): шкала расширяется, если они за её краем */
+  include?: number[]
 }
 
 const LIMIT = 400
@@ -48,4 +50,18 @@ export function clearView(key: string) {
   if (!(key in views)) return
   delete views[key]
   persist()
+}
+
+// ---------- вид, с которым график должен открыться ----------
+
+/**
+ * Вид, заданный извне (запись журнала тестов, сделка из журнала): по номеру окна. Важнее запомненного:
+ * график берёт его один раз — сразу, если свечи уже загружены, или когда загрузит.
+ */
+const forced = new Map<number, ChartView>()
+export const forceView = (pane: number, view: ChartView) => void forced.set(pane, view)
+export function takeForcedView(pane: number): ChartView | undefined {
+  const v = forced.get(pane)
+  forced.delete(pane)
+  return v
 }

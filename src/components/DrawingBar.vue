@@ -7,6 +7,11 @@ import { hasLineStyle, hasText, isPosition, TEXT_SIZES, type DrawingsLayer } fro
 import { applyRR, fmtQty, fmtUsd, positionSize, riskReward } from '../chart/position'
 import { app, isPhone, toast } from '../stores/app'
 import { pasteFromClipboard } from '../chart/setup'
+import Dropdown from './Dropdown.vue'
+import { selection } from '../stores/drawings'
+import { addPositionToTests, booksOfDrawing } from '../stores/journalDay'
+import { tests } from '../stores/tests'
+import { learn } from '../stores/tips'
 import { t } from '../lib/i18n'
 
 // Панель выбранного рисунка: у линий — цвет, толщина, вид и подпись; у позиции — вход, стоп и цель числами
@@ -14,9 +19,28 @@ import { t } from '../lib/i18n'
 const props = defineProps<{ layer: DrawingsLayer; host?: HTMLElement; paneW: number; paneH: number; precision: number }>()
 
 const d = computed(() => props.layer.selected())
+
+// позиция — в журнал тестов: в журнал по умолчанию или в выбранный (одну ситуацию можно вести в нескольких)
+const inBooks = computed(() => (d.value ? booksOfDrawing(d.value.id) : []))
+function toTests(bookId?: string) {
+  const cur = d.value
+  const pane = app.panes[selection.value?.pane ?? app.active]
+  if (!cur || !pane) return
+  learn('tests-add')
+  addPositionToTests(cur, pane.symbol, bookId)
+}
 const styled = computed(() => !!d.value && hasLineStyle(d.value.type))
 const position = computed(() => !!d.value && isPosition(d.value.type) && d.value.pts.length >= 3)
 const isText = computed(() => d.value?.type === 'text')
+/** Поля цены у линий: у горизонтальных — одна цена, у наклонных, прямоугольника и Фибоначчи — по точкам */
+const priceFields = computed<{ index: number; label: string }[]>(() => {
+  const cur = d.value
+  if (!cur) return []
+  if (cur.type === 'hline' || cur.type === 'hray' || cur.type === 'cross') return cur.pts.length ? [{ index: 0, label: 'Цена' }] : []
+  if (cur.type === 'trend' || cur.type === 'ray' || cur.type === 'rect' || cur.type === 'fib')
+    return cur.pts.length >= 2 ? [{ index: 0, label: 'Цена 1' }, { index: 1, label: 'Цена 2' }] : []
+  return []
+})
 // цвет выбирается и у линий, и у текста
 const colored = computed(() => styled.value || isText.value)
 // Где стоит панель. Она рисуется поверх всего приложения (в body), поэтому может выходить за край
@@ -145,6 +169,15 @@ function setPrice(index: 0 | 1 | 2, e: Event) {
   }
 }
 
+/** Цена точки линии числом */
+function setLinePrice(index: number, e: Event) {
+  const cur = d.value
+  const input = e.target as HTMLInputElement
+  if (!cur) return
+  const v = parseFloat(input.value.replace(',', '.').replace(/\s/g, ''))
+  if (!props.layer.setPointPrice(index, +v.toFixed(props.precision))) input.value = fmt(cur.pts[index].p)
+}
+
 /** Вписали R/R: цель встаёт на столько рисков от входа; число запоминается для новых позиций */
 function setRR(e: Event) {
   const cur = d.value
@@ -222,6 +255,13 @@ function duplicate() {
       />
       <label class="swatch custom" :title="t('Свой цвет')">
         <input type="color" :value="d.color" @change="layer.setStyle({ color: ($event.target as HTMLInputElement).value })" />
+      </label>
+    </div>
+
+    <div v-if="priceFields.length" class="row prices">
+      <label v-for="f in priceFields" :key="f.index" :title="t('Впишите цену и нажмите Enter')">
+        <span>{{ t(f.label) }}</span>
+        <input class="field" inputmode="decimal" :value="fmt(d.pts[f.index].p)" @change="setLinePrice(f.index, $event)" @keydown.enter="blur" />
       </label>
     </div>
 
@@ -304,6 +344,17 @@ function duplicate() {
       </template>
       <VisibilityMenu :layer="layer" :d="d" />
       <template v-if="position">
+        <Dropdown v-if="tests.books.length > 1" align="right">
+          <template #trigger="{ toggle }">
+            <button class="btn sm" :class="{ on: inBooks.length > 0 }" data-test="to-tests" :title="t('В журнал тестов: выбрать журнал')" @click="toggle"><Icon name="flask" :size="16" /></button>
+          </template>
+          <template #default="{ close }">
+            <button v-for="b in tests.books" :key="b.id" class="menu-item" :class="{ on: inBooks.includes(b.id) }" @click="(toTests(b.id), close())">
+              <i class="book-dot" :style="{ background: b.color }" />{{ b.name }}<Icon v-if="inBooks.includes(b.id)" name="check" :size="14" />
+            </button>
+          </template>
+        </Dropdown>
+        <button v-else class="btn sm" :class="{ on: inBooks.length > 0 }" data-test="to-tests" :title="t('В журнал тестов: результат и ход цены посчитаются по свечам')" @click="toTests()"><Icon name="flask" :size="16" /></button>
         <button class="btn sm" :title="t('Вставить текст сделки из буфера: ТВХ / SL / TP разложатся по этой позиции')" @click="pasteFromClipboard()"><Icon name="paste" :size="16" /></button>
         <button class="btn sm" :title="t('Скопировать позицию текстом: вход, стоп, тейк')" @click="copyTrade"><Icon name="share" :size="16" /></button>
       </template>
@@ -459,5 +510,11 @@ function duplicate() {
     min-width: 70px;
     height: 32px;
   }
+}
+.book-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  flex: none;
 }
 </style>

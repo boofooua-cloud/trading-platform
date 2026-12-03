@@ -21,6 +21,14 @@ export interface AccountView extends Account {
   local?: boolean
   expiresAt?: number
   demo?: boolean
+  /** историю этого счёта собирает сервер (store/collector.ts) — расширение для него не нужно */
+  server?: boolean
+  /** вид счёта на сервере: основной, демо или ведущий в копитрейдинге */
+  kind?: 'live' | 'demo' | 'copy'
+  /** биржа не дала проверить, что ключ только для чтения */
+  unchecked?: boolean
+  /** глубина истории серверного счёта, дней (у счетов моста она в prefs.depths) */
+  depthDays?: number
 }
 
 export interface Job {
@@ -41,6 +49,8 @@ export const state = reactive({
   jobs: {} as Record<string, Job>,
   /** когда счёт последний раз успешно обновлялся с биржи */
   pulled: {} as Record<string, number>,
+  /** с какого момента у моста загружена история счёта */
+  loadedFrom: {} as Record<string, number>,
   /** растёт при каждом изменении данных, которые синхронизируются между устройствами */
   rev: 0,
 })
@@ -55,9 +65,17 @@ export const prefs = reactive({
   range: { id: '30d' } as Period,
   /** пусто — все счета */
   accounts: [] as string[],
-  /** на сколько дней назад грузить историю при первом подключении счёта */
+  /** на сколько дней назад грузить историю при первом подключении счёта; 0 — всю, что отдаёт биржа */
   depthDays: 180,
+  /** глубина истории отдельных счетов (выбрана на вкладке «Счета» или взята общая при подключении) */
+  depths: {} as Record<string, number>,
   demo: false,
+  /** открыт журнал тестов: вместо сделок с биржи — позиции с сохранённых графиков, результат в R */
+  tests: false,
+  /** какие журналы тестов показаны в этом режиме; пусто — все */
+  testBooks: [] as string[],
+  /** период списка сделок в журнале тестов (у него свой: тесты делают на давней истории) */
+  testRange: { id: 'all' } as Period,
   ...load<object>('j:prefs', {}),
 })
 watch(prefs, () => save('j:prefs', prefs), { deep: true })
@@ -71,7 +89,7 @@ export const quarterOf = (ms: number) => Math.floor(ms / (91 * 86_400_000))
 
 // ---------- загрузка сохранённого ----------
 
-const persistAccounts = () => {
+export const persistAccounts = () => {
   kvSet('accounts', JSON.parse(JSON.stringify(state.accounts.filter((a) => !a.demo))))
   kvSet('removed', [...state.removed])
   kvSet('pulled', { ...state.pulled })
@@ -197,17 +215,18 @@ async function applyStatus(status: Record<string, AccountStatus>) {
     }
     state.jobs[a.id] = job
     if (st.pulledAt) state.pulled[a.id] = st.pulledAt
+    if (st.from) state.loadedFrom[a.id] = st.from
     if (st.rev && taken[a.id] !== st.rev) {
       const data = await bridgeTrades(a.id)
-      takeBridgeData(a.id, data)
+      takeData(a.id, data)
       taken[a.id] = data.rev
     }
   }
 }
 
-/** Принимает сделки и состояние счёта от моста */
-function takeBridgeData(id: string, data: AccountData) {
-  // Сделки старше истории, которую знает мост, могли прийти с другого устройства, где она глубже, — их сохраняем
+/** Принимает сделки и состояние счёта от моста или от сборщика на сервере */
+export function takeData(id: string, data: AccountData) {
+  // Сделки старше истории, которую знает источник, могли прийти с другого устройства, где она глубже, — их сохраняем
   const older = data.earliest > 0 ? (trades[id] ?? []).filter((t) => t.open < data.earliest) : []
   const dup = (t: Trade) => t.partial && older.some((o) => o.sym === t.sym && o.side === t.side && Math.abs(o.close - t.close) < 1000)
   setTrades(id, [...older, ...data.trades.filter((t) => !dup(t))])
@@ -275,7 +294,10 @@ function cleanNote(raw: Partial<Note> & { o?: number }, open: number): (Note & {
   if (cat) n.cat = cat
   const out = String(raw.out ?? '').slice(0, 4000)
   if (out.trim()) n.out = out
-  return n.tags.length || n.text.trim() || n.exits || n.cat || n.out ? n : null
+  const price = (v: unknown) => (typeof v === 'number' && isFinite(v) && v > 0 ? v : undefined)
+  if (price(raw.sl)) n.sl = price(raw.sl)
+  if (price(raw.tp)) n.tp = price(raw.tp)
+  return n.tags.length || n.text.trim() || n.exits || n.cat || n.out || n.sl || n.tp ? n : null
 }
 
 export function setNote(trade: Trade, patch: Partial<Note>) {
@@ -321,9 +343,9 @@ export function importAccount(id: string, v: unknown) {
   if (typeof a !== 'object' || (a.exchange !== 'binance' && a.exchange !== 'bybit') || state.removed.includes(id)) return
   const have = state.accounts.find((x) => x.id === id)
   const clean: Account = { id, exchange: a.exchange, label: String(a.label ?? '').slice(0, 40), hint: String(a.hint ?? '').slice(0, 8), addedAt: Number(a.addedAt) || 0 }
-  // название счёта, чей ключ хранится здесь, задаётся в мосте — присланное его не меняет
+  // название счёта, чей ключ хранится здесь (или на сервере), задаётся там — присланное его не меняет
   if (have) {
-    if (!have.local) Object.assign(have, clean)
+    if (!have.local && !have.server) Object.assign(have, clean)
   } else state.accounts.push({ ...clean, local: false })
   trades[id] ??= []
   persistAccounts()

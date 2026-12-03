@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
+import AccountChips from '../components/AccountChips.vue'
 import Icon from '../../../src/components/Icon.vue'
 import AddWidget from '../components/AddWidget.vue'
 import FilterDialog from '../components/FilterDialog.vue'
@@ -15,7 +16,7 @@ import { TEMPLATES, widgetTitle, type WidgetDef } from '../lib/catalog'
 import { plural, t } from '../lib/i18n'
 import { activeBoard, addBoard, addWidget, boards, duplicateBoard, exportBoard, importBoard, moveWidget, removeBoard, removeWidget } from '../store/boards'
 import { prefs, state, tzMin } from '../store/journal'
-import { boardData, ui } from '../store/view'
+import { boardData, boardPeriod, listPeriod, setBoardPeriod, ui } from '../store/view'
 
 /**
  * Доска: сетка виджетов, которую собирают под себя. В режиме настройки виджеты переставляются
@@ -159,24 +160,25 @@ async function copyShare() {
 }
 
 function toggleAccount(id: string) {
-  const set = new Set(board.value.accounts.length ? board.value.accounts : state.accounts.map((a) => a.id))
+  const set = new Set(state.accounts.map((a) => a.id).filter(accountOn))
   if (set.has(id)) set.delete(id)
   else set.add(id)
   board.value.accounts = set.size === state.accounts.length || !set.size ? [] : [...set]
 }
-const accountOn = (id: string) => !board.value.accounts.length || board.value.accounts.includes(id)
+/** без своего выбора доска показывает то, что отмечено в шапке */
+const accountOn = (id: string) => (board.value.accounts.length ? board.value.accounts : prefs.accounts.length ? prefs.accounts : [id]).includes(id)
 
 // ---------- переходы в список сделок ----------
 
 function openDay(day: number) {
-  prefs.range = { id: 'custom', from: dayStartMs(day, tzMin), to: dayStartMs(day + 1, tzMin) - 1 }
+  listPeriod.value = { id: 'custom', from: dayStartMs(day, tzMin), to: dayStartMs(day + 1, tzMin) - 1 }
   prefs.accounts = [...board.value.accounts]
   ui.filter = { ...board.value.filter }
   ui.tab = 'trades'
 }
 function openFiltered(patch: Record<string, unknown>) {
   const { accounts, ...rest } = patch as TradeFilter
-  prefs.range = { ...board.value.period }
+  listPeriod.value = { ...boardPeriod(board.value) }
   prefs.accounts = accounts ?? [...board.value.accounts]
   ui.filter = { ...board.value.filter, ...rest }
   ui.tab = 'trades'
@@ -204,13 +206,15 @@ function openFiltered(patch: Record<string, unknown>) {
         </template>
       </Popover>
 
-      <PeriodPicker v-model="board.period" />
+      <PeriodPicker :model-value="boardPeriod(board)" @update:model-value="setBoardPeriod(board, $event)" />
 
       <button class="btn bordered" :class="{ active: filterN }" @click="filterOpen = true">
         <Icon name="filter" :size="16" /> {{ filterN ? plural(filterN, ['условие', 'условия', 'условий'], ['filter', 'filters']) : t('Фильтры') }}
       </button>
 
-      <div v-if="state.accounts.length > 1" class="acct-chips" role="group" :aria-label="t('Счета')">
+      <!-- в режиме «Тесты» у досок общий выбор журналов тестов -->
+      <AccountChips v-if="prefs.tests" />
+      <div v-else-if="state.accounts.length > 1" class="acct-chips" role="group" :aria-label="t('Счета')">
         <button v-for="a in state.accounts" :key="a.id" class="achip" :class="{ on: accountOn(a.id) }" :aria-pressed="accountOn(a.id)" @click="toggleAccount(a.id)">
           <i class="ex" :class="a.exchange" :title="EXCHANGES.find((x) => x.id === a.exchange)?.name" />{{ a.label }}
         </button>

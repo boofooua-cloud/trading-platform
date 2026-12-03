@@ -4,8 +4,10 @@ import Screener from './Screener.vue'
 import Watchlist from './Watchlist.vue'
 import AlertsPanel from './AlertsPanel.vue'
 import ChecklistPanel from './ChecklistPanel.vue'
+import JournalPanel from './JournalPanel.vue'
 import { app, type PanelId } from '../stores/app'
 import { unreadAlerts } from '../stores/alerts'
+import { sim } from '../stores/sim'
 import { t } from '../lib/i18n'
 
 defineProps<{ tab: PanelId; tabs: boolean }>()
@@ -15,6 +17,7 @@ const TABS: { id: PanelId; label: string }[] = [
   { id: 'watchlist', label: 'Список' },
   { id: 'checklist', label: 'Чеклист' },
   { id: 'alerts', label: 'Оповещения' },
+  { id: 'journal', label: 'Журнал' },
 ]
 </script>
 
@@ -23,7 +26,9 @@ const TABS: { id: PanelId; label: string }[] = [
     <div v-if="tabs" class="side-tabs" role="tablist">
       <button v-for="it in TABS" :key="it.id" role="tab" :aria-selected="tab === it.id" :class="{ on: tab === it.id }" :title="t(it.label)" @click="app.panel = it.id">
         <Icon v-if="it.id === 'alerts'" class="tab-icon" name="bell" :size="15" />
-        <span class="tab-label" :class="{ wide: it.id === 'alerts' }">{{ t(it.label) }}</span>
+        <Icon v-if="it.id === 'journal'" class="tab-icon" name="flask" :size="15" />
+        <span class="tab-label" :class="{ wide: it.id === 'alerts' || it.id === 'journal' }">{{ t(it.label) }}</span>
+        <i v-if="it.id === 'journal' && sim.on" class="badge sim" :title="t('Идёт симуляция')">▶</i>
         <i v-if="it.id === 'alerts' && unreadAlerts" class="badge" :title="t('Непрочитанные оповещения')">{{ unreadAlerts }}</i>
       </button>
     </div>
@@ -31,6 +36,7 @@ const TABS: { id: PanelId; label: string }[] = [
       <Screener v-if="tab === 'screener'" />
       <Watchlist v-else-if="tab === 'watchlist'" />
       <ChecklistPanel v-else-if="tab === 'checklist'" />
+      <JournalPanel v-else-if="tab === 'journal'" />
       <AlertsPanel v-else />
     </div>
   </aside>
@@ -95,8 +101,13 @@ const TABS: { id: PanelId; label: string }[] = [
   display: none;
   flex: none;
 }
-/* узкая панель: «Оповещения» — значком колокольчика */
-@container (max-width: 319px) {
+.badge.sim {
+  background: var(--sel);
+  color: #fff;
+  font-size: 8px;
+}
+/* узкая панель: «Оповещения» и «Журнал» — значками */
+@container (max-width: 399px) {
   .side-tabs button {
     padding: 0 4px;
   }

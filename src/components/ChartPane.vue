@@ -11,7 +11,9 @@ import { symbolKey } from '../types'
 import { app, activeIndex, paneCount, isPhone, phoneWide, setZen, theme, toast, type ScaleMode } from '../stores/app'
 import { stepInfo, stepSymbol } from '../stores/screener'
 import { tickers, useTickers } from '../stores/tickers'
-import { alerts, addAlert, moveAlert, removeAlert, type PriceAlert } from '../stores/alerts'
+import { addAlert, moveAlert, removeAlert, shownAlerts, type PriceAlert } from '../stores/alerts'
+import { ghosts } from '../stores/journalDay'
+import { m1, sim, simNow, simPrice } from '../stores/sim'
 import { clearDrawings, drawings, drawingsOf, selection } from '../stores/drawings'
 import { crosshairBus, dateFocus, timeBus } from '../stores/sync'
 import { useDayStats } from '../stores/atr'
@@ -50,6 +52,7 @@ onMounted(() => {
   c.draw.bind(overlay.value!)
   c.draw.setList(drawingsOf(key.value))
   c.setAlertLines(alertPrices.value)
+  c.draw.setGhosts(ghosts.value[key.value] ?? [])
   c.load()
   window.addEventListener('keydown', onKey)
   document.addEventListener('pointerdown', closeMenu, true)
@@ -136,7 +139,19 @@ watch(
   },
 )
 
-const alertPrices = computed(() => alerts.filter((a) => a.active && symbolKey(a.ref) === key.value).map((a) => a.price))
+// ---------- день журнала и симулятор ----------
+
+// сделки дня журнала по этой монете — «призраки» поверх графика
+watch(() => ghosts.value[key.value], (list) => ctrl.value?.draw.setGhosts(list ?? []))
+// симуляцию включили, выключили или сменили её день — окно загружается заново: с историей до дня либо с живыми свечами
+watch(() => [sim.on, sim.day], () => ctrl.value?.load())
+watch(simNow, (now) => ctrl.value?.simApply(now))
+// минутки монеты пришли позже, чем загрузился график
+watch(() => m1[key.value], () => ctrl.value?.simApply(simNow.value))
+/** Цена, от которой считается сторона оповещения: в симуляции — её цена, а не живая */
+const lastPrice = (fallback: number) => (sim.on ? simPrice(pane.symbol) : tickers[key.value]?.last) ?? ctrl.value?.legend.value?.c ?? fallback
+
+const alertPrices = computed(() => shownAlerts.value.filter((a) => a.active && symbolKey(a.ref) === key.value).map((a) => ({ price: a.price, repeat: a.repeat })))
 watch(alertPrices, (p) => ctrl.value?.setAlertLines(p))
 
 // ---------- рисунки ----------
@@ -170,7 +185,7 @@ function activate() {
 
 // ---------- линии оповещений: их можно тянуть мышью или пальцем ----------
 
-const paneAlerts = computed(() => alerts.filter((a) => a.active && symbolKey(a.ref) === key.value))
+const paneAlerts = computed(() => shownAlerts.value.filter((a) => a.active && symbolKey(a.ref) === key.value))
 const overAlert = ref(false)
 let alertDrag: PriceAlert | null = null
 let alertMoved = false
@@ -244,7 +259,7 @@ function onAlertMove(e: PointerEvent) {
   alertMoved = true
   const price = c.priceAt(e.clientY - host.value.getBoundingClientRect().top)
   if (price == null || !(price > 0)) return
-  moveAlert(alertDrag, +price.toFixed(precision.value), tickers[key.value]?.last ?? price)
+  moveAlert(alertDrag, +price.toFixed(precision.value), lastPrice(price))
 }
 function onAlertUp(e?: Event) {
   const a = alertDrag
@@ -286,16 +301,20 @@ function onContext(e: MouseEvent) {
   })
   menu.alertId = near?.id ?? ''
   menu.x = Math.min(e.clientX - r.left, r.width - 250)
-  menu.y = Math.min(e.clientY - r.top, r.height - 170)
+  menu.y = Math.min(e.clientY - r.top, r.height - 205)
   menu.open = true
 }
 function closeMenu(e: Event) {
   if (menu.open && !(e.target as HTMLElement).closest?.('.ctx-menu')) menu.open = false
 }
 function menuAlert() {
-  const last = tickers[key.value]?.last ?? ctrl.value?.legend.value?.c ?? menu.price
-  addAlert(pane.symbol, +menu.price.toFixed(precision.value), last)
+  addAlert(pane.symbol, +menu.price.toFixed(precision.value), lastPrice(menu.price))
   toast(t('Оповещение: {symbol} {price}', { symbol: pane.symbol.symbol, price: fmtPrice(menu.price, precision.value) }))
+  menu.open = false
+}
+/** Окно настроек: условие, «каждый раз», срок, сообщение — для нового оповещения или того, что под курсором */
+function menuAlertSettings() {
+  app.alertEdit = { id: menuAlertItem.value?.id, ref: { ...pane.symbol }, price: +menu.price.toFixed(precision.value) }
   menu.open = false
 }
 const menuAlertItem = computed(() => (menu.alertId ? paneAlerts.value.find((a) => a.id === menu.alertId) : undefined))
@@ -322,6 +341,10 @@ const SCALES: { id: ScaleMode; label: string; title: string }[] = [
 ]
 function toggleScale(id: ScaleMode) {
   pane.scale = pane.scale === id ? 'normal' : id
+}
+// окно становится активным ещё при нажатии (activate), поэтому дата по умолчанию — из него
+function openGoTo() {
+  app.gotoOpen = true
 }
 </script>
 
@@ -359,6 +382,7 @@ function toggleScale(id: ScaleMode) {
       <button v-for="s in SCALES" :key="s.id" class="chip" :class="{ on: pane.scale === s.id }" :title="t(s.title)" @click="toggleScale(s.id)">
         {{ t(s.label) }}
       </button>
+      <button class="chip" :title="t('Перейти к дате (Alt+G)')" :aria-label="t('Перейти к дате (Alt+G)')" @click="openGoTo"><Icon name="calendar" :size="13" /></button>
       <button v-if="atrCapable" class="chip" :class="{ on: app.atrTable }" :title="t('Таблица ATR: стоп, тейк, люфт, границы дня')" @click="app.atrTable = !app.atrTable">ATR</button>
       <button v-if="isPhone && !app.zen" class="chip" :title="t('Только график: убрать панели, на весь экран')" @click="setZen(true)"><Icon name="maximize" :size="13" /></button>
       <!-- телефон набок или «только график»: полосы с монетами под графиком нет — листаем отсюда -->
@@ -412,6 +436,9 @@ function toggleScale(id: ScaleMode) {
         <Icon name="trash" :size="16" />{{ t('Удалить оповещение на {price}', { price: fmtPrice(menuAlertItem.price, precision) }) }}
       </button>
       <button class="menu-item" @click="menuAlert"><Icon name="bell" :size="16" />{{ t('Оповещение на {price}', { price: fmtPrice(menu.price, precision) }) }}</button>
+      <button class="menu-item" @click="menuAlertSettings">
+        <Icon name="gear" :size="16" />{{ menuAlertItem ? t('Настроить оповещение на {price}…', { price: fmtPrice(menuAlertItem.price, precision) }) : t('Оповещение с настройками…') }}
+      </button>
       <button class="menu-item" @click="menuLine"><Icon name="hline" :size="16" />{{ t('Линия на {price}', { price: fmtPrice(menu.price, precision) }) }}</button>
       <div class="menu-sep" />
       <button class="menu-item" @click="menuReset"><Icon name="maximize" :size="16" />{{ t('Сбросить масштаб') }}</button>

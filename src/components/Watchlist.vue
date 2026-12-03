@@ -317,7 +317,13 @@ function listMark(listId: string, i: number): string {
 // при перелистывании клавишами открытая монета остаётся на виду
 watch(
   () => symbolKey(activePane.value.symbol),
-  () => nextTick(() => document.querySelector('.wl-row.active')?.scrollIntoView({ block: 'nearest' })),
+  () =>
+    nextTick(() => {
+      const row = document.querySelector<HTMLElement>('.wl-row.active')
+      row?.scrollIntoView({ block: 'nearest' })
+      // фокус был на строке списка — переносим его на открытую монету, чтобы стрелки шли от неё
+      if (row && document.activeElement?.classList.contains('wl-row')) row.focus({ preventScroll: true })
+    }),
 )
 </script>
 

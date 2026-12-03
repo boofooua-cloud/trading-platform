@@ -15,17 +15,25 @@ import { addWatch, activeList, localizeDefaultLists } from './stores/watchlist'
 import { localizeDefaultChecklist } from './stores/checklist'
 import { clipboard, redo, selection, undo } from './stores/drawings'
 import { stepSymbol } from './stores/screener'
+import { addTestsFromText, journalActive, openJournalLink } from './stores/journalDay'
+import { sim, stepBars, togglePlay } from './stores/sim'
 import { scheduleDonatePulse } from './lib/donate'
 import { i18n, t } from './lib/i18n'
 import { chartAt } from './chart/registry'
 import { applyPastedText, applySetup, setupTextFromUrl } from './chart/setup'
 import { applyShare } from './chart/share'
 import { decodeShare } from './lib/share'
+import { applyScene, applyTradeView } from './chart/scene'
+import { decodeTrade } from './lib/scene'
+import { loadTest } from './lib/testJournal'
+import { embedded } from './lib/embed'
 // синхронизация устройств запускается сама, если была включена
 import './stores/cloud'
 import { copyAll, snapshotAll } from './chart/snapshot'
 import { refreshAll } from './chart/refresh'
 import { parseSetup } from './lib/setup'
+import { comboOf } from './lib/tips'
+import { learn, learnCombo, startTips, tips } from './stores/tips'
 
 // Диалоги нужны не сразу — грузим их код по первому открытию
 const SymbolSearch = defineAsyncComponent(() => import('./components/SymbolSearch.vue'))
@@ -36,12 +44,15 @@ const GoToDialog = defineAsyncComponent(() => import('./components/GoToDialog.vu
 const HotkeysDialog = defineAsyncComponent(() => import('./components/HotkeysDialog.vue'))
 const TextDialog = defineAsyncComponent(() => import('./components/TextDialog.vue'))
 const TradeTextDialog = defineAsyncComponent(() => import('./components/TradeTextDialog.vue'))
+const AlertDialog = defineAsyncComponent(() => import('./components/AlertDialog.vue'))
+const TestSaveDialog = defineAsyncComponent(() => import('./components/TestSaveDialog.vue'))
 const ColorsDialog = defineAsyncComponent(() => import('./components/ColorsDialog.vue'))
 const ViewDialog = defineAsyncComponent(() => import('./components/ViewDialog.vue'))
 const Dashboard = defineAsyncComponent(() => import('./components/Dashboard.vue'))
 const TutorialDialog = defineAsyncComponent(() => import('./components/TutorialDialog.vue'))
 const DonateDialog = defineAsyncComponent(() => import('./components/DonateDialog.vue'))
 const OnboardingDialog = defineAsyncComponent(() => import('./components/OnboardingDialog.vue'))
+const TipCard = defineAsyncComponent(() => import('./components/TipCard.vue'))
 
 // сменили язык — стандартные списки и чеклист, которые пользователь не менял, переходят на новый язык
 watch(
@@ -157,6 +168,14 @@ function onAlt(e: KeyboardEvent): boolean {
     if (app.tool === 'measure') app.tool = 'cursor'
     else if (!chart?.draw.clearMeasure()) app.tool = 'measure'
   }
+  // журнал по дням; в симуляторе — пуск и пауза
+  else if (e.code === 'KeyX') {
+    if (sim.on) togglePlay()
+    else showPanel('journal')
+  } else if (e.code === 'KeyN') {
+    if (!sim.on) return false
+    stepBars(1)
+  }
   else if (e.code === 'KeyW') addToWatchlist()
   else if (e.code === 'KeyK') togglePanel('checklist')
   else if (e.code === 'KeyD') app.dashboardOpen = true
@@ -212,7 +231,16 @@ function nudgeSelected(e: KeyboardEvent): boolean {
 
 function onPlain(e: KeyboardEvent): boolean {
   const chart = chartAt(activeIndex.value)
-  if (nudgeSelected(e)) return true
+  // последним щёлкали по списку монет — стрелки листают его, даже если на графике выбран рисунок
+  const inList = !!(e.target as HTMLElement | null)?.closest?.('aside.side')
+  if ((e.code === 'ArrowUp' || e.code === 'ArrowDown') && inList) {
+    stepSymbol(e.code === 'ArrowUp' ? -1 : 1)
+    return true
+  }
+  if (nudgeSelected(e)) {
+    learn('nudge')
+    return true
+  }
   switch (e.code) {
     case 'Escape':
       if (app.tool !== 'cursor') app.tool = 'cursor'
@@ -291,6 +319,12 @@ function onPaste(e: ClipboardEvent) {
     if (chartAt(activeIndex.value)?.draw.paste()) e.preventDefault()
     return
   }
+  // открыт журнал по дням — строки «дата монета направление уровень» становятся записями журнала тестов
+  if (journalActive.value && addTestsFromText(text)) {
+    learn('tests-paste')
+    e.preventDefault()
+    return
+  }
   // сделка (ТВХ / SL / TP), строка сетапа или несколько строк сетапов
   if (applyPastedText(text)) e.preventDefault()
   else if (text.trim()) {
@@ -331,14 +365,24 @@ function onKey(e: KeyboardEvent) {
   if (e.ctrlKey || e.metaKey) handled = onCtrl(e)
   else if (e.altKey) handled = onAlt(e)
   else handled = onPlain(e)
+  // приёмом уже пользуются — подсказку дня о нём показывать незачем
+  if (handled) learnCombo(comboOf(e))
 
   if (!handled && ch && !e.shiftKey) {
     // буква открывает поиск инструмента, цифра — выбор интервала (а если это начало тикера — тоже поиск)
     if (/[A-Z]/.test(ch)) openSearch(ch)
     else app.intervalInput = { text: ch }
+    learn(/[A-Z]/.test(ch) ? 'search' : 'interval')
     handled = true
   }
   if (handled) e.preventDefault()
+  // во встроенном окне Esc, которому здесь нечего закрывать, закрывает само окно в журнале
+  else if (embedded && e.code === 'Escape') window.parent?.postMessage({ tvx: 'close' }, location.origin)
+}
+
+/** Адрес возвращается к обычному: при обновлении страницы присланное не применяется заново. Во встроенном окне — остаётся */
+function cleanUrl() {
+  if (!embedded) history.replaceState(null, '', new URL('./', location.href).pathname)
 }
 
 /** Сетап в адресе страницы: ссылка, которой поделились, или строка, дописанная к адресу руками */
@@ -369,6 +413,35 @@ function openFromUrl() {
     history.replaceState(null, '', new URL('./', location.href).pathname)
     return
   }
+  // ссылка из журнала сделок на запись или сделку: открываем её день и рисуем её на графике
+  const j = new URLSearchParams(location.search).get('j')
+  if (j) {
+    history.replaceState(null, '', new URL('./', location.href).pathname)
+    void openJournalLink(j).then((ok) => {
+      if (!ok) toast(t('Не нашёл эту запись журнала: возможно, её удалили'), 'error')
+    })
+    return
+  }
+  // запись журнала тестов: графики встают так же, как при сохранении
+  if (location.hash.startsWith('#test=')) {
+    const id = location.hash.slice(6)
+    loadTest(id).then((entry) => {
+      if (entry && applyScene(entry.scene)) {
+        app.testEntry = { id: entry.id, title: entry.title }
+        if (!embedded) toast(t('Запись журнала тестов «{title}» открыта: графики и рисунки — как при сохранении', { title: entry.title }), 'info', 6000)
+      } else toast(t('Запись журнала тестов не найдена: возможно, её удалили'), 'error')
+    })
+    cleanUrl()
+    return
+  }
+  // сделка из журнала: вход, выход, стоп и тейк на графике
+  if (location.hash.startsWith('#trade=')) {
+    const trade = decodeTrade(location.hash.slice(7))
+    if (trade) applyTradeView(trade)
+    else toast(t('Ссылка повреждена: не удалось прочитать сделку'), 'error')
+    cleanUrl()
+    return
+  }
   const text = setupTextFromUrl()
   if (!text) return
   const setup = parseSetup(text)
@@ -378,7 +451,11 @@ function openFromUrl() {
 }
 
 onMounted(() => {
-  scheduleDonatePulse()
+  // встроенное в журнал окно только показывает график: без подсказок и напоминаний
+  if (!embedded) {
+    scheduleDonatePulse()
+    startTips()
+  }
   openFromUrl()
   // ссылку могли открыть в уже работающем приложении — тогда меняется только часть адреса после решётки
   window.addEventListener('hashchange', openFromUrl)
@@ -423,6 +500,8 @@ onBeforeUnmount(() => {
     <HotkeysDialog v-if="app.hotkeysOpen" />
     <TextDialog v-if="app.textEdit" :key="app.textEdit.id ?? 'new'" />
     <TradeTextDialog v-if="app.tradeTextOpen" />
+    <AlertDialog v-if="app.alertEdit" :key="app.alertEdit.id ?? 'new'" />
+    <TestSaveDialog v-if="app.testSaveOpen" />
     <ColorsDialog v-if="app.colorsOpen" />
     <ViewDialog v-if="app.viewOpen" />
     <TransferDialog v-if="app.transfer" />
@@ -434,6 +513,9 @@ onBeforeUnmount(() => {
     <OnboardingDialog v-if="app.onboardingOpen" />
     <Dashboard v-if="app.dashboardOpen" />
     <ScreenerFilterDialog v-if="app.screenerFilterOpen" />
+    <Transition name="tip">
+      <TipCard v-if="tips.current" />
+    </Transition>
     <Toasts />
   </div>
 </template>

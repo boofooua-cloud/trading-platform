@@ -1,3 +1,4 @@
+import { learn } from '../stores/tips'
 import type { IChartApi, IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesApi, ISeriesPrimitive, ISeriesPrimitiveAxisView, Logical, SeriesType, Time } from 'lightweight-charts'
 import { computed, shallowRef, watch } from 'vue'
 import type { Bar } from '../types'
@@ -134,6 +135,8 @@ function rayEnd(a: XY, b: XY, w: number, h: number): XY {
 export class DrawingsLayer {
   /** Рисунки текущего инструмента (реактивный массив из хранилища) */
   list: Drawing[] = []
+  /** «Призраки»: сделки дня журнала. Рисуются как обычные рисунки, но их нельзя выбрать и сдвинуть */
+  private ghosts: Drawing[] = []
   readonly selectedId = computed(() => (selection.value?.pane === this.host.paneIndex ? selection.value.id : null))
   /** Позиция выбранного рисунка на экране — для панели действий */
   readonly anchor = shallowRef<XY | null>(null)
@@ -276,6 +279,12 @@ export class DrawingsLayer {
     this.draft = null
     this.measure = null
     this.hoverId = null
+    this.redraw()
+  }
+
+  setGhosts(list: Drawing[]) {
+    if (!list.length && !this.ghosts.length) return
+    this.ghosts = list
     this.redraw()
   }
 
@@ -873,6 +882,7 @@ export class DrawingsLayer {
       this.lockScroll(true)
       window.addEventListener('pointerup', () => this.lockScroll(false), { once: true })
       app.tool = 'measure'
+      learn('ruler')
       this.draft = this.newDrawing('measure', [pt, { ...pt }], at.s.key)
       this.redraw()
       return
@@ -913,7 +923,9 @@ export class DrawingsLayer {
       if (Math.hypot(dx, dy) < 3) return
       g.moved = true
       checkpoint()
+      if (this.shiftHeld) learn('no-magnet')
       if (g.copy) {
+        learn('copy-drag')
         const clone: Drawing = { ...JSON.parse(JSON.stringify(g.d)), id: uid() }
         this.list.push(clone)
         g.d = this.list[this.list.length - 1]
@@ -1020,6 +1032,17 @@ export class DrawingsLayer {
       const size = this.size()
       d.pin = { x: d.pin.x + (bars * 4) / size.width, y: d.pin.y - (ticks * 4) / size.height }
     } else d.pts = d.pts.map((p) => ({ t: p.t + dt, p: +(p.p + ticks * tick).toFixed(prec) }))
+    this.redraw()
+    return true
+  }
+
+  /** Цены точек выбранного рисунка числами (линии, прямоугольник, Фибоначчи): index — номер точки */
+  setPointPrice(index: number, price: number): boolean {
+    const d = this.selected()
+    if (!d || isPosition(d.type) || d.pin || !(price > 0) || !d.pts[index]) return false
+    if (d.pts[index].p === price) return true
+    checkpoint()
+    d.pts = d.pts.map((pt, i) => (i === index ? { t: pt.t, p: price } : pt))
     this.redraw()
     return true
   }
@@ -1301,6 +1324,8 @@ export class DrawingsLayer {
     ctx.save()
     ctx.font = font()
     ctx.lineJoin = 'round'
+    // сделки журнала видны и при скрытых рисунках: их включают и выключают панелью «Журнал»
+    if (!s.key) for (const d of this.ghosts) this.drawOne(ctx, d, w, h, false, false)
     if (!app.drawingsHidden) {
       for (const d of this.list) {
         if (!this.onSurface(d, s) || !this.shown(d)) continue

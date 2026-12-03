@@ -6,13 +6,18 @@ import { netOf } from '../core/types'
 import { fmtDateTime, fmtMoney, fmtPrice, fmtQty, fmtSpan } from '../lib/format'
 import { t } from '../lib/i18n'
 import { allCats, allExits, allTags, notes, setNote } from '../store/journal'
-import { accountOf, pickAccounts, tradesOf, tvxLink, ui } from '../store/view'
+import { accountOf, openTradeChart, pickAccounts, testEntryOf, tradesOf, ui, unit } from '../store/view'
+import { isTestAcct } from '../core/types'
 import TagEditor from './TagEditor.vue'
 
 /** Боковая карточка сделки: цифры, метки, заметка, переход на график tvx */
 // сделку могли открыть с любой доски — ищем среди всех счетов
 const trade = computed(() => (ui.open ? (tradesOf(pickAccounts([])).find((x) => x.id === ui.open) ?? null) : null))
 const account = computed(() => (trade.value ? accountOf(trade.value.acct) : undefined))
+/** сделка журнала тестов: позиция с сохранённого графика, результат в R */
+const isTest = computed(() => !!trade.value && isTestAcct(trade.value.acct))
+/** запись сделана с сохранённых графиков — откроется так же, как была сохранена */
+const hasScene = computed(() => !!trade.value && isTest.value && !!testEntryOf(trade.value.id)?.sc)
 const note = computed(() => (trade.value ? notes[trade.value.id] : undefined))
 const tone = (v: number) => (v > 0 ? 'up' : v < 0 ? 'down' : '')
 
@@ -43,12 +48,36 @@ const setTags = (tags: string[]) => trade.value && setNote(trade.value, { tags }
 const setExits = (exits: string[]) => trade.value && setNote(trade.value, { exits })
 const setCat = (cat: string) => trade.value && setNote(trade.value, { cat })
 
+/** Цены плана (стоп, тейк): пустое поле убирает цену */
+function setPlan(key: 'sl' | 'tp', e: Event) {
+  const x = trade.value
+  if (!x) return
+  const v = parseFloat((e.target as HTMLInputElement).value.replace(/\s/g, '').replace(',', '.'))
+  setNote(x, { [key]: isFinite(v) && v > 0 ? v : undefined })
+}
+/** отношение прибыли к риску по плану */
+const planRR = computed(() => {
+  const x = trade.value
+  const n = note.value
+  if (!x || !n?.sl || !n.tp || !x.entry) return ''
+  const risk = Math.abs(x.entry - n.sl)
+  return risk ? (Math.abs(n.tp - x.entry) / risk).toFixed(2) : ''
+})
+/** График сделки — в окне поверх журнала */
+function showChart() {
+  const x = trade.value
+  if (!x) return
+  flushText()
+  openTradeChart(x)
+}
+
 function close() {
   flushText()
   ui.open = ''
 }
 function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape' && ui.open) close()
+  // пока поверх открыт график, Esc закрывает его, а не карточку
+  if (e.key === 'Escape' && ui.open && !ui.chart) close()
 }
 onMounted(() => window.addEventListener('keydown', onKey))
 onBeforeUnmount(() => {
@@ -70,7 +99,7 @@ onBeforeUnmount(() => {
       <div class="dr-body scroll">
         <div class="dr-net">
           <div class="cap">{{ trade.close ? t('Результат сделки') : t('Зафиксировано к этому моменту') }}</div>
-          <div class="hero-num" :class="tone(netOf(trade))">{{ fmtMoney(netOf(trade)) }} <small>USD</small></div>
+          <div class="hero-num" :class="tone(netOf(trade))">{{ fmtMoney(netOf(trade)) }} <small>{{ unit() }}</small></div>
           <div class="muted dr-acct">
             <span class="tag" :class="account?.exchange">{{ EXCHANGES.find((x) => x.id === account?.exchange)?.name }}</span>
             {{ account?.label }}
@@ -79,7 +108,23 @@ onBeforeUnmount(() => {
 
         <p v-if="trade.partial" class="warn">{{ t('Начало этой сделки не попало в загруженную историю: цена входа неизвестна, результат неполный. В статистике она не учитывается.') }}</p>
 
-        <a class="btn primary dr-chart" :href="tvxLink(trade)" target="_blank" rel="noopener"><Icon name="chart" :size="18" /> {{ t('Открыть на графике tvx') }}</a>
+        <button class="btn primary dr-chart" @click="showChart"><Icon name="chart" :size="18" /> {{ hasScene ? t('Открыть сохранённый график') : t('Открыть на графике tvx') }}</button>
+
+        <section v-if="!isTest">
+          <h4>{{ t('План: стоп и тейк') }}</h4>
+          <div class="dr-plan">
+            <label>
+              <span class="muted">{{ t('Стоп') }}</span>
+              <input class="field" inputmode="decimal" autocomplete="off" :value="note?.sl ?? ''" :placeholder="t('цена')" @change="setPlan('sl', $event)" />
+            </label>
+            <label>
+              <span class="muted">{{ t('Тейк') }}</span>
+              <input class="field" inputmode="decimal" autocomplete="off" :value="note?.tp ?? ''" :placeholder="t('цена')" @change="setPlan('tp', $event)" />
+            </label>
+            <span v-if="planRR" class="muted dr-rr">R/R {{ planRR }}</span>
+          </div>
+          <p class="muted dr-hint">{{ t('Биржа не сообщает стоп и тейк. Запишите их — и на графике сделка будет видна целиком: вход, выход, стоп и тейк.') }}</p>
+        </section>
 
         <dl class="dr-grid">
           <div>
@@ -221,6 +266,29 @@ onBeforeUnmount(() => {
 .dr-chart {
   height: 40px;
   text-decoration: none;
+}
+.dr-plan {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.dr-plan label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+.dr-plan .field {
+  width: 120px;
+}
+.dr-rr {
+  padding-bottom: 8px;
+  white-space: nowrap;
+}
+.dr-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
 }
 .dr-grid {
   display: grid;

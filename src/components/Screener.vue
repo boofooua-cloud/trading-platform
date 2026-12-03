@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { learn } from '../stores/tips'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import { sameSymbol, symbolKey, EXCHANGE_NAMES, MARKET_NAMES, type SymbolRef } from '../types'
@@ -68,6 +69,7 @@ function onDown(e: PointerEvent, r: SymbolRef) {
   pressAt = { x: e.clientX, y: e.clientY }
   pressTimer = window.setTimeout(() => {
     longPressed = true
+    learn('touch-pick')
     togglePick(r)
     navigator.vibrate?.(15)
   }, 450)
@@ -83,6 +85,7 @@ function onRowClick(e: MouseEvent, r: SymbolRef) {
     longPressed = false
     return
   }
+  if (e.shiftKey || e.ctrlKey || e.metaKey) learn('multi-pick')
   if (e.shiftKey) pickRange(r)
   else if (e.ctrlKey || e.metaKey || (touch && picked.value.size)) togglePick(r)
   else {
@@ -149,7 +152,13 @@ const head = (id: SortKey) => settings.sort === id
 // при перелистывании клавишами открытая монета остаётся на виду
 watch(
   () => symbolKey(activePane.value.symbol),
-  () => nextTick(() => document.querySelector('.sc-row.active')?.scrollIntoView({ block: 'nearest' })),
+  () =>
+    nextTick(() => {
+      const row = document.querySelector<HTMLElement>('.sc-row.active')
+      row?.scrollIntoView({ block: 'nearest' })
+      // фокус был на строке списка — переносим его на открытую монету, чтобы стрелки шли от неё
+      if (row && document.activeElement?.classList.contains('sc-row')) row.focus({ preventScroll: true })
+    }),
 )
 </script>
 

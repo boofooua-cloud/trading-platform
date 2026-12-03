@@ -11,7 +11,7 @@ import { netOf, type Trade } from '../core/types'
 import { fmtDate, fmtMoney, fmtPrice, fmtQty, fmtShort, fmtSpan, fmtTime } from '../lib/format'
 import { plural, t } from '../lib/i18n'
 import { notes, prefs, state } from '../store/journal'
-import { accountOf, allTrades, listTrades, ui } from '../store/view'
+import { accountOf, allTrades, listPeriod, listTrades, ui } from '../store/view'
 
 /** Список сделок: настраиваемые столбцы, сортировка, условия отбора, итоги и выгрузка */
 interface Col {
@@ -115,7 +115,7 @@ function exportCsv() {
 <template>
   <div class="tr">
     <div class="bar">
-      <PeriodPicker v-model="prefs.range" />
+      <PeriodPicker v-model="listPeriod" />
       <AccountChips />
       <div class="segs" role="group" :aria-label="t('Сторона')">
         <button class="sg" :class="{ on: !ui.filter.side }" @click="delete ui.filter.side">{{ t('Все') }}</button>

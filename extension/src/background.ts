@@ -34,12 +34,23 @@ const history = createHistory({ store: idbStore, client: (x) => clients[x], cont
 const DEFAULT_CONFIG: BridgeConfig = { sync: null, depthDays: 180, removed: [] }
 const loadConfig = async (): Promise<BridgeConfig> => ({ ...DEFAULT_CONFIG, ...((await idbStore.get<BridgeConfig>('config')) ?? {}) })
 
+const ID = /^[A-Za-z0-9-]{1,40}$/
+/** глубина истории в днях; 0 — вся, что отдаёт биржа */
+const okDepth = (d: unknown): d is number => typeof d === 'number' && d >= 0 && d <= 3650
+
+/** Глубина истории счёта: своя, если её выбрали, иначе общая */
+const depthOf = (cfg: BridgeConfig, id: string) => cfg.depths?.[id] ?? cfg.depthDays
+
 /** Настройки приходят со страницы — принимаем только то, что имеет ожидаемый вид */
 function cleanConfig(raw: unknown): BridgeConfig {
   const c = (raw ?? {}) as Partial<BridgeConfig>
   const out: BridgeConfig = { ...DEFAULT_CONFIG }
-  if (typeof c.depthDays === 'number' && c.depthDays >= 1 && c.depthDays <= 730) out.depthDays = Math.round(c.depthDays)
-  if (Array.isArray(c.removed)) out.removed = c.removed.filter((x): x is string => typeof x === 'string' && /^[A-Za-z0-9-]{1,40}$/.test(x)).slice(0, 200)
+  if (okDepth(c.depthDays)) out.depthDays = Math.round(c.depthDays)
+  if (c.depths && typeof c.depths === 'object') {
+    const depths = Object.entries(c.depths).filter(([id, d]) => ID.test(id) && okDepth(d)).slice(0, 200)
+    if (depths.length) out.depths = Object.fromEntries(depths.map(([id, d]) => [id, Math.round(d)]))
+  }
+  if (Array.isArray(c.removed)) out.removed = c.removed.filter((x): x is string => typeof x === 'string' && ID.test(x)).slice(0, 200)
   const s = c.sync
   if (s && typeof s.code === 'string' && /^[A-Za-z0-9_-]{43}$/.test(s.code) && Array.isArray(s.relays)) {
     const relays = [...new Set(s.relays.filter((u): u is string => typeof u === 'string' && /^wss:\/\/[^\s]+$/.test(u)))].slice(0, 8)
@@ -96,7 +107,7 @@ function runAll(only?: string): Promise<void> {
     (async () => {
       const cfg = await loadConfig()
       const accounts = (await activeAccounts()).filter((a) => !only || a.id === only)
-      await Promise.all(accounts.map((a) => history.pull(a.id, cfg.depthDays)))
+      await Promise.all(accounts.map((a) => history.pull(a.id, depthOf(cfg, a.id))))
       await publish()
     })(),
   )
@@ -138,11 +149,16 @@ async function handleSite(req: BridgeRequest): Promise<unknown> {
       if (req.account !== undefined && typeof req.account !== 'string') throw new BridgeError('bad-request')
       void runAll(req.account)
       return true
-    case 'config':
-      await idbStore.set('config', cleanConfig(req.config))
-      // настройки могли включить синхронизацию или вернуть счёт — выгружаем, не дожидаясь расписания
-      void keepAlive(publish())
+    case 'config': {
+      const before = await loadConfig()
+      const cfg = cleanConfig(req.config)
+      await idbStore.set('config', cfg)
+      // глубина истории изменилась — догружаем сразу; иначе настройки могли включить синхронизацию
+      // или вернуть счёт — выгружаем, не дожидаясь расписания
+      const changed = (await activeAccounts()).some((a) => depthOf(cfg, a.id) !== depthOf(before, a.id))
+      void (changed ? runAll() : keepAlive(publish()))
       return true
+    }
     case 'options':
       await ext.runtime.openOptionsPage()
       return true

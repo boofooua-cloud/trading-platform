@@ -120,6 +120,7 @@ export default {
   'Добавить выбранные ({n}) в список': 'Add selected ({n}) to a watchlist',
   'В списках: {names}': 'In watchlists: {names}',
   'Добавить в список': 'Add to watchlist',
+  'Добавить в список (Alt+W)': 'Add to watchlist (Alt+W)',
   'Лонг (по последней позиции). Нажмите: нет → лонг → шорт': 'Long (from the last position). Click: none → long → short',
   'Лонг. Нажмите: нет → лонг → шорт': 'Long. Click: none → long → short',
   'Шорт (по последней позиции). Нажмите: нет → лонг → шорт': 'Short (from the last position). Click: none → long → short',

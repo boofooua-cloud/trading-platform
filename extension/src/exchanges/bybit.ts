@@ -1,4 +1,4 @@
-import type { PullCursor } from '../../../journal/src/core/protocol'
+import { historyDaysOf, type PullCursor } from '../../../journal/src/core/protocol'
 import type { Fill, Funding, OpenPosition, Snapshot } from '../../../journal/src/core/types'
 import { BridgeError, WEEK, httpGet, num, query, readJson, type Ctx } from './http'
 import { KeyRejected, type ExchangeClient } from './types'
@@ -11,7 +11,7 @@ import { KeyRejected, type ExchangeClient } from './types'
  */
 export const BYBIT_HOSTS = ['https://api.bybit.com', 'https://api.bytick.com']
 
-export const BYBIT_DEPTH = 729 * 86_400_000
+export const BYBIT_DEPTH = historyDaysOf('bybit') * 86_400_000
 const RECV_WINDOW = 10_000
 const PAGE_MAX = 100
 const PAGES_PER_CALL = 10
@@ -95,6 +95,8 @@ export function bybit(hosts: string[] = BYBIT_HOSTS, opts: { page?: number } = {
   }
 
   return {
+    maxDepth: BYBIT_DEPTH,
+
     async verify(ctx) {
       const r = await signedGet(ctx, '/v5/user/query-api')
       if (r.readOnly !== 1) {
